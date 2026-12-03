@@ -145,10 +145,10 @@ class RoleplayModuleUiTest {
             }
         }
         ui.runOnIdle { store.loadLibrary() }
-        // Robolectric's paused Android looper must deliver the IO completion back to Main.
+        // Library reads do not lock the UI. Wait for IO completion on the paused main looper.
         ui.waitUntil(15_000) {
             ShadowLooper.idleMainLooper()
-            ui.runOnIdle { !store.busy }
+            ui.runOnIdle { !store.isLoadingLibrary }
         }
         ui.runOnIdle {
             assertNull("Character library load failed: ${store.notice}", store.notice)
