@@ -68,3 +68,9 @@ git push origin v2.2.2
 1. 在仓库的 `Releases` 中打开 `vX.Y.Z` 草稿，确认附件为 `XiaoRuiAssistant-vX.Y.Z.apk`。
 2. 改写发布说明。
 3. 检查版本、说明和附件后，由维护者手动发布。
+
+## Debug 预发布
+
+Debug 安装只检查本仓库的 Debug 预发布。每次更新先递增 `versionCode` 和 `versionName`，再从通过检查的构建取用 Debug APK。在 GitHub Releases 使用 `X.Y.Z-debug` 标签并标记为预发布，例如 `4.0.1-debug`。附件名以 `XiaoRuiAssistant-vX.Y.Z-debug` 开头，可带构建提交号，以 `.apk` 结尾。
+
+应用内下载会核对 APK 的实际版本、应用标识和已安装应用的签名。沿用 [Debug 开发签名](../app/debug/README.md) 才能覆盖现有 Debug 安装。

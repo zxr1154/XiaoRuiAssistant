@@ -400,9 +400,16 @@
   <string name="ui_update_already_latest">Already on the latest version</string>
   <string name="ui_update_check_failed">Update check failed. Try again later</string>
   <string name="ui_update_no_stable_release">No stable release is available yet</string>
+  <string name="ui_update_no_debug_release">No Debug preview is available yet</string>
   <string name="ui_update_available_title">Update available</string>
   <string name="ui_update_available_message">Latest version %1$s, current version %2$s</string>
   <string name="ui_update_go_download">Download</string>
+  <string name="ui_update_download_and_install">Download and install</string>
+  <string name="ui_update_downloading">Downloading update (%1$d%%)</string>
+  <string name="ui_update_download_failed">The update could not be downloaded or verified</string>
+  <string name="ui_update_install_failed">Couldn’t open the system installer</string>
+  <string name="ui_update_install_permission_request">Allow XiaoRuiAssistant to install apps in Android Settings</string>
+  <string name="ui_update_install_permission_denied">Installation permission was not granted</string>
   <string name="ui_click_to_reinstall_dc60de">Click to reinstall</string>
   <string name="ui_environmental_status_5b32a1">Environment status</string>
   <string name="ui_user_skills_748e7f">Installed by you</string>

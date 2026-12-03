@@ -7,6 +7,8 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -52,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -74,6 +77,7 @@ import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.data.update.AppLatestRelease
 import io.github.mangi.eta.data.update.AppUpdateChecker
+import io.github.mangi.eta.data.update.AppUpdateInstaller
 import io.github.mangi.eta.ui.state.EnhancementSettingsHistory
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.LanguagePreference
@@ -81,7 +85,11 @@ import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.model.AgentModelPickerProjector
 import io.github.mangi.eta.ui.navigation.AppRoute
+import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -178,33 +186,97 @@ private fun SettingsPageContent(
     var checkingUpdate by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<AppLatestRelease?>(null) }
     var retainedUpdate by remember { mutableStateOf<AppLatestRelease?>(null) }
+    val updateProgressState = remember { MutableStateFlow<Int?>(null) }
+    val updateProgress by updateProgressState.collectAsStateWithLifecycle()
+    var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
+    var pendingUpdatePath by rememberSaveable { mutableStateOf<String?>(null) }
     if (availableUpdate != null) retainedUpdate = availableUpdate
+
+    val showUpdateMessage: (Int) -> Unit = { message ->
+        Toast.makeText(context.applicationContext, message, Toast.LENGTH_SHORT).show()
+    }
+    val launchUpdateInstaller: (File) -> Unit = { file ->
+        coroutineScope.launch {
+            try {
+                AppUpdateInstaller.launchInstaller(context, file)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                showUpdateMessage(R.string.ui_update_install_failed)
+            }
+        }
+    }
+    val installPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        val path = pendingUpdatePath ?: return@rememberLauncherForActivityResult
+        pendingUpdatePath = null
+        if (AppUpdateInstaller.canInstall(context)) {
+            launchUpdateInstaller(File(path))
+        } else {
+            showUpdateMessage(R.string.ui_update_install_permission_denied)
+        }
+    }
     val checkForUpdate: () -> Unit = {
-        if (!checkingUpdate) {
+        if (!checkingUpdate && updateProgressState.value == null && pendingUpdatePath == null) {
             checkingUpdate = true
             coroutineScope.launch {
-                val result = runCatching {
-                    withContext(Dispatchers.IO) { AppUpdateChecker.fetchLatest() }
+                try {
+                    val release = withContext(Dispatchers.IO) {
+                        AppUpdateChecker.fetchLatest(BuildConfig.DEBUG)
+                    }
+                    when {
+                        release == null -> showUpdateMessage(
+                            if (BuildConfig.DEBUG) R.string.ui_update_no_debug_release
+                            else R.string.ui_update_no_stable_release,
+                        )
+                        AppUpdateChecker.isNewer(release.version, appVersionName) -> availableUpdate = release
+                        else -> showUpdateMessage(R.string.ui_update_already_latest)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    showUpdateMessage(R.string.ui_update_check_failed)
+                } finally {
+                    checkingUpdate = false
                 }
-                val release = result.getOrNull()
-                checkingUpdate = false
-                when {
-                    result.isFailure -> Toast.makeText(
-                        context.applicationContext,
-                        context.getString(R.string.ui_update_check_failed),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    release == null -> Toast.makeText(
-                        context.applicationContext,
-                        context.getString(R.string.ui_update_no_stable_release),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    AppUpdateChecker.isNewer(release.version, appVersionName) -> availableUpdate = release
-                    else -> Toast.makeText(
-                        context.applicationContext,
-                        context.getString(R.string.ui_update_already_latest),
-                        Toast.LENGTH_SHORT,
-                    ).show()
+            }
+        }
+    }
+    val dismissUpdate: () -> Unit = {
+        updateDownloadJob?.cancel()
+        availableUpdate = null
+    }
+    val installUpdate: (AppLatestRelease) -> Unit = { release ->
+        val asset = release.asset
+        if (asset == null) {
+            availableUpdate = null
+            openUrl(release.url)
+        } else if (updateProgressState.value == null && pendingUpdatePath == null) {
+            updateProgressState.value = 0
+            updateDownloadJob = coroutineScope.launch {
+                try {
+                    val file = AppUpdateInstaller.download(context, asset) { updateProgressState.value = it }
+                    availableUpdate = null
+                    if (AppUpdateInstaller.canInstall(context)) {
+                        launchUpdateInstaller(file)
+                    } else {
+                        pendingUpdatePath = file.absolutePath
+                        showUpdateMessage(R.string.ui_update_install_permission_request)
+                        try {
+                            installPermissionLauncher.launch(AppUpdateInstaller.unknownSourcesIntent(context))
+                        } catch (_: Exception) {
+                            pendingUpdatePath = null
+                            showUpdateMessage(R.string.ui_update_install_failed)
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    showUpdateMessage(R.string.ui_update_download_failed)
+                } finally {
+                    updateProgressState.value = null
+                    updateDownloadJob = null
                 }
             }
         }
@@ -445,25 +517,31 @@ private fun SettingsPageContent(
         onBack = onBack,
         overlay = {
             val activeUpdate = availableUpdate ?: retainedUpdate
+            val progress = updateProgress
             GlassDialog(
                 show = availableUpdate != null,
                 backdrop = currentGlassOverlayBackdrop(),
                 title = stringResource(R.string.ui_update_available_title),
-                summary = activeUpdate?.let { update ->
-                    stringResource(R.string.ui_update_available_message, update.version, appVersionName)
+                summary = when {
+                    progress != null -> stringResource(R.string.ui_update_downloading, progress)
+                    activeUpdate != null -> stringResource(
+                        R.string.ui_update_available_message,
+                        activeUpdate.version,
+                        appVersionName,
+                    )
+                    else -> null
                 },
-                onDismissRequest = { availableUpdate = null },
+                onDismissRequest = dismissUpdate,
                 onDismissFinished = { if (availableUpdate == null) retainedUpdate = null },
             ) {
                 DialogActions(
-                    confirmText = stringResource(R.string.ui_update_go_download),
-                    confirmEnabled = activeUpdate != null,
-                    onCancel = { availableUpdate = null },
-                    onConfirm = {
-                        val target = activeUpdate
-                        availableUpdate = null
-                        if (target != null) openUrl(target.url)
-                    },
+                    confirmText = stringResource(
+                        if (activeUpdate?.asset != null) R.string.ui_update_download_and_install
+                        else R.string.ui_update_go_download,
+                    ),
+                    confirmEnabled = activeUpdate != null && progress == null,
+                    onCancel = dismissUpdate,
+                    onConfirm = { availableUpdate?.let(installUpdate) },
                 )
             }
         },
@@ -795,10 +873,10 @@ private fun SettingsPageContent(
                     startAction = {
                         SettingsIcon(
                             icon = Icons.Rounded.SystemUpdate,
-                            enabled = !checkingUpdate,
+                            enabled = !checkingUpdate && updateProgress == null && pendingUpdatePath == null,
                         )
                     },
-                    enabled = !checkingUpdate,
+                    enabled = !checkingUpdate && updateProgress == null && pendingUpdatePath == null,
                     onClick = checkForUpdate,
                 )
                 ArrowPreference(
