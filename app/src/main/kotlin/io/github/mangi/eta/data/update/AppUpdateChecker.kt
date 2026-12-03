@@ -1,5 +1,7 @@
 package io.github.mangi.eta.data.update
 
+import io.github.mangi.eta.R
+import io.github.mangi.eta.core.AppStrings
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
@@ -17,26 +19,46 @@ internal data class AppLatestRelease(
  *
  * 版本号遵循发版流程的 v 前缀 + 点分数字约定（v3.0.6），比较按段进行：两段都是数字时
  * 按数值比较，否则按字符串比较。当前版本的构建类型后缀（-debug）与 CI 构建元数据（+提交号）不参与比较。
- * 所有网络与响应错误统一抛 [IOException]，由调用方提示。
+ * 没有正式发布时返回 null；其他网络与响应错误统一抛 [IOException]。
  */
 internal object AppUpdateChecker {
 
-    fun fetchLatest(): AppLatestRelease {
+    fun fetchLatest(): AppLatestRelease? {
         val request = Request.Builder()
             .url(LATEST_RELEASE_URL)
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", USER_AGENT)
             .build()
         client.newCall(request).execute().use { response ->
+            if (response.code == 404) return null
             if (!response.isSuccessful) {
-                throw IOException("GitHub Release 请求失败（HTTP ${response.code}）")
+                throw IOException(
+                    AppStrings.get(
+                        R.string.update_err_github_release_http,
+                        "GitHub Release 请求失败（HTTP %1\$d）",
+                        response.code,
+                    ),
+                )
             }
             val json = runCatching { JSONObject(response.body.string()) }
-                .getOrElse { throw IOException("GitHub Release 响应不是有效 JSON", it) }
+                .getOrElse {
+                    throw IOException(
+                        AppStrings.get(
+                            R.string.update_err_github_release_invalid_json,
+                            "GitHub Release 响应不是有效 JSON",
+                        ),
+                        it,
+                    )
+                }
             val tag = json.optString("tag_name").trim()
             val url = json.optString("html_url").trim()
             if (tag.isEmpty() || url.isEmpty()) {
-                throw IOException("GitHub Release 响应缺少 tag_name/html_url")
+                throw IOException(
+                    AppStrings.get(
+                        R.string.update_err_github_release_missing_fields,
+                        "GitHub Release 响应缺少 tag_name/html_url",
+                    ),
+                )
             }
             return AppLatestRelease(version = tag.removePrefix("v"), url = url)
         }
@@ -66,6 +88,7 @@ internal object AppUpdateChecker {
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    private const val LATEST_RELEASE_URL = "https://api.github.com/repos/Mangi-11/Eta/releases/latest"
-    private const val USER_AGENT = "Eta-Update-Checker"
+    private const val LATEST_RELEASE_URL =
+        "https://api.github.com/repos/zxr1154/XiaoRuiAssistant/releases/latest"
+    private const val USER_AGENT = "XiaoRuiAssistant-Update-Checker"
 }

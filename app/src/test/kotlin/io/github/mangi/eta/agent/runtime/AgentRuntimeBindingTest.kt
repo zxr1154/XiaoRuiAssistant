@@ -8,7 +8,9 @@ import android.os.Message
 import android.os.Messenger
 import android.os.Process
 import io.github.mangi.eta.BuildConfig
+import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,7 +22,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33, 36], application = Application::class)
+@Config(sdk = [34, 36], application = Application::class)
 class AgentRuntimeBindingTest {
     @Test fun serviceIntentResolvesInsideTheInstalledApplication() {
         val context = RuntimeEnvironment.getApplication()
@@ -31,6 +33,7 @@ class AgentRuntimeBindingTest {
         assertNotNull("Runtime service must resolve from the merged app manifest", resolved)
         assertEquals(BuildConfig.APPLICATION_ID, resolved!!.serviceInfo.packageName)
         assertEquals(AgentRuntimeService::class.java.name, resolved.serviceInfo.name)
+        assertFalse(resolved.serviceInfo.exported)
         assertTrue(resolved.serviceInfo.enabled)
         assertTrue(resolved.serviceInfo.applicationInfo.enabled)
     }

@@ -4,31 +4,30 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.FileUpload
-import io.github.mangi.eta.ui.components.EtaArrowPreference
-import io.github.mangi.eta.ui.components.EtaPreferenceGroup
-import io.github.mangi.eta.ui.components.EtaPreferenceGroupTitle
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.ui.components.HomeModuleTabs
 import io.github.mangi.eta.ui.model.AppModule
 import io.github.mangi.eta.ui.model.ConversationSummaryUi
-import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -87,8 +86,8 @@ private fun RoleplayQuickAction(text: String, icon: ImageVector, enabled: Boolea
 
 @Composable
 internal fun RoleplayStoryRow(story: ConversationSummaryUi, onOpen: (String) -> Unit) {
-    EtaPreferenceGroup(modifier = Modifier.padding(bottom = 8.dp)) {
-        EtaArrowPreference(
+    Card(modifier = Modifier.padding(bottom = 8.dp)) {
+        ArrowPreference(
             title = story.title,
             summary = "${story.characterName.orEmpty()} · ${story.timeLabel}",
             onClick = { onOpen(story.id) },

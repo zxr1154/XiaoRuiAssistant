@@ -22,13 +22,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.terminal.TerminalEnvironment
-import io.github.mangi.eta.ui.app.displayName
+import io.github.mangi.eta.ui.state.displayName
 import io.github.mangi.eta.ui.components.EtaMonospace
-import io.github.mangi.eta.ui.components.EtaTextButton
 import io.github.mangi.eta.ui.components.StatusSuccess
-import io.github.mangi.eta.ui.components.EtaWindowDialog
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -36,16 +37,15 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal data class SessionDialogRow(
     val id: String,
     val environment: TerminalEnvironment,
-    /** 块式终端传 cwd；控制台传空串。 */
     val subtitle: String,
     val active: Boolean,
     val running: Boolean,
     val alive: Boolean,
 )
 
-/** 终端会话列表面板；块式终端与控制台共用。点按行切换会话，行内提供重启与关闭。 */
 @Composable
 internal fun SessionListDialog(
+    show: Boolean,
     rows: List<SessionDialogRow>,
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit,
@@ -53,8 +53,9 @@ internal fun SessionListDialog(
     onClose: (String) -> Unit,
     onNew: () -> Unit,
 ) {
-    EtaWindowDialog(
-        show = true,
+    GlassDialog(
+        show = show,
+        backdrop = currentGlassOverlayBackdrop(),
         title = stringResource(R.string.terminal_sessions),
         onDismissRequest = onDismiss,
     ) {
@@ -80,14 +81,18 @@ internal fun SessionListDialog(
                 }
             }
         }
-        EtaTextButton(
-            text = stringResource(R.string.terminal_new_session),
+        GlassDialogButton(
             onClick = { onNew(); onDismiss() },
-            colors = ButtonDefaults.textButtonColorsPrimary(),
+            role = GlassDialogButtonRole.Primary,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 12.dp),
-        )
+                .padding(top = 16.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.terminal_new_session),
+                style = MiuixTheme.textStyles.button,
+            )
+        }
     }
 }
 
@@ -104,7 +109,7 @@ private fun SessionRow(
             .fillMaxWidth()
             .padding(vertical = 3.dp)
             .squircleBackground(
-                if (row.active) colors.primary.copy(alpha = 0.08f) else colors.surfaceContainer,
+                if (row.active) colors.tertiaryContainer else colors.surfaceContainer,
                 14.dp,
             )
             .clickable(onClick = onSelect)
@@ -128,7 +133,7 @@ private fun SessionRow(
                     text = row.environment.displayName,
                     style = MiuixTheme.textStyles.body2,
                     fontWeight = FontWeight.Medium,
-                    color = if (row.active) colors.primary else colors.onSurface,
+                    color = if (row.active) colors.onTertiaryContainer else colors.onSurface,
                 )
                 Text(
                     text = if (row.active) {

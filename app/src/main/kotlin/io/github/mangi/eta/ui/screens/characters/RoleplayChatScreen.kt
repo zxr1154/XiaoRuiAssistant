@@ -1,9 +1,7 @@
 package io.github.mangi.eta.ui.screens.characters
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
-import io.github.mangi.eta.ui.components.chatConversationCompositionKey
 import io.github.mangi.eta.ui.model.AgentChatHomeUiState
 import io.github.mangi.eta.ui.model.AgentModelPickerUiState
 import io.github.mangi.eta.ui.model.AgentHomeAction
@@ -39,6 +37,7 @@ internal fun RoleplayChatScreen(
     conversationLoadFailed: Boolean = false,
     historyLoadState: ConversationHistoryLoadState = ConversationHistoryLoadState.Idle,
     isDrawerOpen: Boolean = false,
+    isBranching: Boolean = false,
     modifier: Modifier = Modifier,
     onManageTemplates: () -> Unit = {},
 ) {
@@ -74,6 +73,7 @@ internal fun RoleplayChatScreen(
                 conversationLoadFailed = conversationLoadFailed,
                 historyLoadState = historyLoadState,
                 isDrawerOpen = isDrawerOpen,
+                isBranching = isBranching,
                 modifier = Modifier.weight(1f),
             )
         }

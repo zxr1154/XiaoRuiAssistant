@@ -9,6 +9,11 @@ import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.model.PromptTemplate
 import io.github.mangi.eta.data.model.PromptTemplateDocument
 import io.github.mangi.eta.data.model.PromptTemplateSelection
+import io.github.mangi.eta.data.repository.backup.CharacterBackupAsset
+import io.github.mangi.eta.data.repository.backup.CharacterBackupData
+import io.github.mangi.eta.data.repository.backup.EtaBackupDocument
+import io.github.mangi.eta.data.repository.backup.EtaBackupException
+import io.github.mangi.eta.data.repository.backup.EtaBackupRepository
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -72,8 +77,8 @@ class PromptTemplateBackupTest {
         EtaBackupRepository.import(context, ByteArrayInputStream(output.toByteArray()), forgetCredentials = {})
 
         assertEquals(expected, PromptTemplateRepository.snapshot(context))
-        EtaBackupRepository.import(context, ByteArrayInputStream(json.encodeToString(EtaBackupDocument(exportedAt = 0)).toByteArray()),
-            forgetCredentials = {})
+        val legacy = EtaBackupDocument(schemaVersion = 3, exportedAt = 0)
+        EtaBackupRepository.import(context, ByteArrayInputStream(json.encodeToString(legacy).toByteArray()), forgetCredentials = {})
         assertEquals(expected, PromptTemplateRepository.snapshot(context))
     }
 

@@ -1,8 +1,11 @@
 package io.github.mangi.eta.agent.model
 
-import io.github.mangi.eta.agent.runtime.AgentEvent
+import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import org.json.JSONArray
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.AgentModelFailure
+import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 
 /** 管理可替换的模型上下文；持久快照先提交，运行 transcript 始终追加。 */
 internal class AgentContextSession(
@@ -17,6 +20,10 @@ internal class AgentContextSession(
     private val onContextSnapshot: (AgentContextSnapshot) -> Unit,
     private val transcriptSize: () -> Int = { 0 },
     private val roleplay: Boolean = false,
+    private val mainToolsProvider: () -> JSONArray = { JSONArray() },
+    private val mainSessionId: String = operationId,
+    private val messageProjector: ((JSONArray) -> JSONArray)? = null,
+    private val enableCacheReuse: Boolean = false,
 ) {
     private val contextWindow = config.knownContextWindow
     private var inputTokens: Int? = null
@@ -61,9 +68,9 @@ internal class AgentContextSession(
 
     fun compact(force: Boolean = false, final: Boolean = false) {
         val before = inputTokens
-        if (AnthropicEphemeralState.hasPendingToolResponse(messages)) {
+        if (SignedToolContext.hasPendingResponse(messages)) {
             if (force) {
-                throw AgentContextCompactor.signedAnthropicToolRoundFailure()
+                throw SignedToolContext.compactionFailure(messages)
             }
             return
         }
@@ -84,9 +91,19 @@ internal class AgentContextSession(
         val operation = java.util.UUID.randomUUID().toString()
         onEvent(AgentEvent.ContextCompaction(operation, AgentEvent.ContextCompaction.PHASE_STARTED, before))
         try {
-            val candidate = AgentContextCompactor(config, provider, runController, roleplay = roleplay).compact(
+            val outcome = AgentContextCompactor(
+                config = config,
+                provider = provider,
+                controller = runController,
+                roleplay = roleplay,
+                mainTools = mainToolsProvider(),
+                mainSessionId = mainSessionId,
+                messageProjector = messageProjector,
+                enableCacheReuse = enableCacheReuse,
+            ).compactWithOutcome(
                 messages, systemCount, sensitiveIds(),
             )
+            val candidate = outcome.messages
             runController.throwIfCancelled()
             val wasCompacted = compacted
             compacted = true
@@ -99,7 +116,15 @@ internal class AgentContextSession(
             while (messages.length() > 0) messages.remove(messages.length() - 1)
             for (index in 0 until candidate.length()) messages.put(candidate.getJSONObject(index))
             inputTokens = null
-            onEvent(AgentEvent.ContextCompaction(operation, AgentEvent.ContextCompaction.PHASE_COMPLETED, before))
+            onEvent(
+                AgentEvent.ContextCompaction(
+                    operationId = operation,
+                    phase = AgentEvent.ContextCompaction.PHASE_COMPLETED,
+                    tokensBefore = before,
+                    usage = outcome.usage,
+                    archiveId = outcome.archiveId,
+                ),
+            )
         } catch (failure: Exception) {
             runController.throwIfCancelled()
             onEvent(AgentEvent.ContextCompaction(operation, "failed", before,

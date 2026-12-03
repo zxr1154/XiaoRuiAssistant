@@ -1,7 +1,7 @@
 package io.github.mangi.eta.agent.runtime
 
 import android.app.Application
-import io.github.mangi.eta.agent.model.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -9,6 +9,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = Application::class)
@@ -30,23 +31,21 @@ class AgentRuntimeServiceRetentionTest {
                 images = emptyList(),
                 history = listOf(AgentModelClient.ConversationMessage("user", "已完成的历史")),
             )
-            val completedContextClass = AgentRuntimeService::class.java.declaredClasses.single {
-                it.simpleName == "CompletedRunContext"
+            val run = RuntimeRunRegistry.Run(request, AgentRuntimeSession(request.runId)).apply {
+                completedContext = RuntimeRunRegistry.CompletedContext(request, AgentModelClient.ModelResponse.Text("完成"))
             }
-            val completedContext = completedContextClass.declaredConstructors.single().apply {
-                isAccessible = true
-            }.newInstance(request, AgentModelClient.ModelResponse.Text("完成"))
-            val retainedContext = AgentRuntimeService::class.java.getDeclaredField("lastCompletedRunContext").apply {
+            val retainedRun = AgentRuntimeService::class.java.getDeclaredField("displayedRun").apply {
                 isAccessible = true
             }
-            retainedContext.set(service, completedContext)
-            assertSame(completedContext, retainedContext.get(service))
+            retainedRun.set(service, run)
+            assertSame(run, retainedRun.get(service))
 
             AgentRuntimeService::class.java.getDeclaredMethod("dismissAndStop").apply {
                 isAccessible = true
             }.invoke(service)
 
-            assertNull(retainedContext.get(service))
+            assertNull(retainedRun.get(service))
+            assertNull(run.completedContext)
         } finally {
             controller.destroy()
         }

@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DriveFolderUpload
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.runtime.Composable
@@ -34,25 +33,21 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
-import io.github.mangi.eta.ui.app.WorkspaceEntry
-import io.github.mangi.eta.ui.app.WorkspaceFileStore
-import io.github.mangi.eta.ui.components.EtaArrowPreference
-import io.github.mangi.eta.ui.components.EtaPreference
-import io.github.mangi.eta.ui.components.EtaPreferenceColors
-import io.github.mangi.eta.ui.components.EtaPreferenceDefaults
-import io.github.mangi.eta.ui.components.EtaPreferenceDivider
-import io.github.mangi.eta.ui.components.EtaPreferenceGroup
-import io.github.mangi.eta.ui.components.EtaPreferenceGroupItem
-import io.github.mangi.eta.ui.components.EtaPreferenceGroupTitle
-import io.github.mangi.eta.ui.components.EtaPreferenceIcon
+import io.github.mangi.eta.ui.state.WorkspaceEntry
+import io.github.mangi.eta.ui.state.WorkspaceFileStore
 import io.github.mangi.eta.ui.components.ListEmptyState
-import io.github.mangi.eta.ui.components.MiuixScaffoldPage
+import io.github.mangi.eta.ui.components.PreferenceGroupItem
+import io.github.mangi.eta.ui.components.ScaffoldPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -63,7 +58,6 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var path by rememberSaveable { mutableStateOf("") }
     var pendingExport by rememberSaveable { mutableStateOf<String?>(null) }
-    // null 表示尚未读到首个结果；与“目录为空”区分，避免加载期间闪出空态。
     var entries by remember { mutableStateOf<List<WorkspaceEntry>?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
@@ -125,51 +119,72 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
             message = WorkspaceMessage(resources.getString(R.string.capability_workspace_failed), isError = true)
         }
     }
-    MiuixScaffoldPage(title = stringResource(R.string.capability_workspace), onBack = onBack) {
-        item(key = "workspace-info") {
-            EtaPreference(
-                title = stringResource(R.string.capability_workspace_private),
-                summary = stringResource(R.string.capability_workspace_private_summary),
-                modifier = Modifier.padding(horizontal = EtaPreferenceDefaults.SidePadding),
+    val onOpenPublicAccess: () -> Unit = {
+        try {
+            accessLauncher.launch(
+                Intent(
+                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:${context.packageName}"),
+                ),
             )
+        } catch (_: android.content.ActivityNotFoundException) {
+            message = WorkspaceMessage(resources.getString(R.string.capability_workspace_failed), isError = true)
+        }
+    }
+
+    ScaffoldPage(
+        title = stringResource(R.string.capability_workspace),
+        onBack = onBack,
+    ) {
+        item(key = "workspace-info") {
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(top = 8.dp, bottom = 12.dp),
+            ) {
+                BasicComponent(
+                    title = stringResource(R.string.capability_workspace_private),
+                    summary = stringResource(R.string.capability_workspace_private_summary),
+                )
+            }
         }
         item(key = "actions") {
-            EtaPreferenceGroup(modifier = Modifier.padding(horizontal = EtaPreferenceDefaults.SidePadding).padding(top = 8.dp, bottom = EtaPreferenceDefaults.GroupSpacing)) {
-                EtaArrowPreference(
+            val publicSummary = if (publicAccess) {
+                stringResource(R.string.capability_workspace_public_granted)
+            } else {
+                stringResource(R.string.capability_workspace_public_summary)
+            }
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp),
+            ) {
+                ArrowPreference(
                     title = stringResource(R.string.capability_workspace_import),
                     enabled = !busy,
-                    startAction = {
+                    endActions = {
                         if (busy) {
-                            Box(Modifier.size(EtaPreferenceDefaults.IconSize), contentAlignment = Alignment.Center) {
-                                InfiniteProgressIndicator(size = 20.dp)
-                            }
-                        } else {
-                            EtaPreferenceIcon(Icons.Rounded.DriveFolderUpload, tint = EtaPreferenceColors.Orange)
+                            InfiniteProgressIndicator(size = 20.dp)
                         }
                     },
                     onClick = { importLauncher.launch(arrayOf("*/*")) },
                 )
-
-                EtaPreferenceDivider(hasLeading = true)
-                EtaArrowPreference(
+                ArrowPreference(
                     title = stringResource(R.string.capability_workspace_public),
-                    startAction = { EtaPreferenceIcon(Icons.Rounded.FolderOpen, tint = EtaPreferenceColors.Orange) },
-                    summary = if (publicAccess) stringResource(R.string.capability_workspace_public_granted) else stringResource(R.string.capability_workspace_public_summary),
-                    onClick = {
-                        try {
-                            accessLauncher.launch(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                Uri.parse("package:${context.packageName}")))
-                        } catch (_: android.content.ActivityNotFoundException) {
-                            message = WorkspaceMessage(resources.getString(R.string.capability_workspace_failed), isError = true)
-                        }
-                    },
+                    summary = publicSummary,
+                    onClick = onOpenPublicAccess,
                 )
             }
         }
         message?.let { current ->
             item(key = "message") {
-                EtaPreferenceGroup(modifier = Modifier.animateItem().padding(horizontal = EtaPreferenceDefaults.SidePadding).padding(bottom = EtaPreferenceDefaults.GroupSpacing)) {
-                    EtaPreference(
+                Card(
+                    modifier = Modifier
+                        .animateItem()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    BasicComponent(
                         title = current.text,
                         titleColor = BasicComponentDefaults.titleColor(
                             color = if (current.isError) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onBackground,
@@ -189,20 +204,27 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
             }
         }
         item(key = "path") {
-            EtaPreferenceGroupTitle(if (path.isBlank()) stringResource(R.string.capability_workspace_files) else path)
+            val sectionText = if (path.isBlank()) stringResource(R.string.capability_workspace_files) else path
+            SmallTitle(sectionText)
         }
         val currentEntries = entries
         val hasParent = path.isNotBlank()
         if (hasParent) {
             item(key = "parent") {
-                EtaPreferenceGroupItem(
+                PreferenceGroupItem(
                     isFirst = true,
                     isLast = currentEntries.isNullOrEmpty(),
-                    hasLeading = true,
                 ) {
-                    EtaArrowPreference(
+                    ArrowPreference(
                         title = stringResource(R.string.capability_workspace_parent),
-                        startAction = { EtaPreferenceIcon(Icons.Rounded.FolderOpen, tint = EtaPreferenceColors.Orange) },
+                        startAction = {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.padding(end = 8.dp).size(24.dp),
+                                tint = MiuixTheme.colorScheme.primary,
+                            )
+                        },
                         onClick = { path = path.substringBeforeLast('/', "") },
                     )
                 }
@@ -224,34 +246,38 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
                     icon = Icons.Rounded.FolderOpen,
                 )
             }
-            // 文件逐项进入 Lazy 列表，但画成一个连续分组，与其他设置页的分组列表一致。
             else -> itemsIndexed(currentEntries, key = { _, entry -> entry.path }) { index, entry ->
-                EtaPreferenceGroupItem(
+                val summary = if (entry.directory) stringResource(R.string.capability_workspace_directory)
+                else stringResource(
+                    R.string.capability_workspace_file_export,
+                    Formatter.formatShortFileSize(context, entry.size),
+                )
+                val icon = if (entry.directory) Icons.Rounded.Folder else Icons.AutoMirrored.Rounded.InsertDriveFile
+                val onEntryClick: () -> Unit = {
+                    if (entry.directory) {
+                        path = entry.path
+                    } else {
+                        pendingExport = entry.path
+                        exportLauncher.launch(entry.name)
+                    }
+                }
+                PreferenceGroupItem(
                     isFirst = index == 0 && !hasParent,
                     isLast = index == currentEntries.lastIndex,
-                    hasLeading = true,
                 ) {
-                    EtaArrowPreference(
+                    ArrowPreference(
                         title = entry.name,
-                        summary = if (entry.directory) stringResource(R.string.capability_workspace_directory)
-                            else stringResource(
-                                R.string.capability_workspace_file_export,
-                                Formatter.formatShortFileSize(context, entry.size),
-                            ),
+                        summary = summary,
                         startAction = {
-                            EtaPreferenceIcon(
-                                icon = if (entry.directory) Icons.Rounded.Folder else Icons.AutoMirrored.Rounded.InsertDriveFile,
-                                enabled = !busy,
-                                tint = EtaPreferenceColors.Orange,
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                modifier = Modifier.padding(end = 8.dp).size(24.dp),
+                                tint = if (entry.directory) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantActions,
                             )
                         },
                         enabled = !busy,
-                        onClick = {
-                            if (entry.directory) path = entry.path else {
-                                pendingExport = entry.path
-                                exportLauncher.launch(entry.name)
-                            }
-                        },
+                        onClick = onEntryClick,
                     )
                 }
             }
@@ -259,5 +285,4 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
     }
 }
 
-/** 导入导出结果；失败需要醒目区分，不能和成功提示同色。 */
 private data class WorkspaceMessage(val text: String, val isError: Boolean)

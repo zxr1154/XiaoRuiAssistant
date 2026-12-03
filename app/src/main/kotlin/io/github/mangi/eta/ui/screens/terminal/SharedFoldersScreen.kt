@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
@@ -30,6 +32,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,42 +46,35 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.terminal.AlpineEnvironmentPaths
+import io.github.mangi.eta.agent.terminal.linux.AlpineEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.LinuxDistribution
-import io.github.mangi.eta.agent.terminal.LinuxEnvironmentPaths
-import io.github.mangi.eta.agent.terminal.SharedFolderMount
-import io.github.mangi.eta.agent.terminal.SharedFolderMounts
+import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
+import io.github.mangi.eta.agent.terminal.linux.SharedFolderMount
+import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
 import io.github.mangi.eta.agent.terminal.TerminalEnvironment
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
 import io.github.mangi.eta.agent.terminal.runOneShotShell
 import io.github.mangi.eta.agent.terminal.shellQuote
-import io.github.mangi.eta.ui.components.EtaCard
+import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.EtaMonospace
-import io.github.mangi.eta.ui.components.EtaPreference
-import io.github.mangi.eta.ui.components.EtaPreferenceColors
-import io.github.mangi.eta.ui.components.EtaPreferenceDefaults
-import io.github.mangi.eta.ui.components.EtaPreferenceDivider
-import io.github.mangi.eta.ui.components.EtaPreferenceGroup
-import io.github.mangi.eta.ui.components.EtaPreferenceIcon
-import io.github.mangi.eta.ui.components.EtaWindowDialog
-import io.github.mangi.eta.ui.components.MiuixDialogActions
-import io.github.mangi.eta.ui.components.MiuixScaffoldPage
+import io.github.mangi.eta.ui.components.ScaffoldPage
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.rememberDraftTextFieldState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/**
- * 共享文件夹管理：把 Android 目录配置为 Linux 环境 /workspace/mounts/ 下的挂载点。
- * 配置即全部状态；挂载在每个 Linux 会话建立时按当前配置生效，页面只负责增删与源目录可用性提示。
- */
 @Composable
 internal fun SharedFoldersScreen(
     context: Context,
@@ -101,11 +98,18 @@ internal fun SharedFoldersScreen(
     var mounts by remember { mutableStateOf(SharedFolderMounts.current()) }
     var sourceExists by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var showPicker by remember { mutableStateOf(false) }
+    var pickerSession by remember { mutableIntStateOf(0) }
     var removeTarget by remember { mutableStateOf<SharedFolderMount?>(null) }
+    var retainedRemoveTarget by remember { mutableStateOf<SharedFolderMount?>(null) }
+    if (removeTarget != null) retainedRemoveTarget = removeTarget
     var notice by remember { mutableStateOf<String?>(null) }
     val publicAccessLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (Environment.isExternalStorageManager()) showPicker = true
-        else notice = context.getString(R.string.capability_workspace_public_denied)
+        if (Environment.isExternalStorageManager()) {
+            pickerSession += 1
+            showPicker = true
+        } else {
+            notice = context.getString(R.string.capability_workspace_public_denied)
+        }
     }
 
     fun refreshSources(list: List<SharedFolderMount>) {
@@ -120,22 +124,105 @@ internal fun SharedFoldersScreen(
 
     LaunchedEffect(Unit) { refreshSources(mounts) }
 
-    MiuixScaffoldPage(
+    val onAddMountClick: () -> Unit = {
+        if (TerminalRuntime.rootAvailable || Environment.isExternalStorageManager()) {
+            pickerSession += 1
+            showPicker = true
+        } else {
+            try {
+                publicAccessLauncher.launch(
+                    Intent(
+                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:${context.packageName}"),
+                    ),
+                )
+            } catch (_: android.content.ActivityNotFoundException) {
+                notice = context.getString(R.string.capability_workspace_public_denied)
+            }
+        }
+    }
+    val onConfirmPicker: (String, String) -> Unit = { source, name ->
+        val updated = mounts + SharedFolderMount(name = name, sourcePath = source)
+        if (SharedFolderMounts.save(updated)) {
+            mounts = updated
+            refreshSources(updated)
+            showPicker = false
+        } else {
+            notice = context.getString(R.string.shared_folders_error_save)
+        }
+    }
+    val activeRemoveTarget = removeTarget ?: retainedRemoveTarget
+    val onConfirmRemove: (SharedFolderMount) -> Unit = { target ->
+        val updated = mounts.filterNot { it.name == target.name }
+        if (SharedFolderMounts.save(updated)) {
+            mounts = updated
+            removeTarget = null
+            refreshSources(updated)
+            coroutineScope.launch(Dispatchers.IO) {
+                runOneShotShell(
+                    processSupervisor = shellSupervisor,
+                    identity = TerminalRuntime.defaultIdentity(TerminalEnvironment.ANDROID),
+                    command = "rmdir " +
+                        shellQuote("${SharedFolderMounts.ANDROID_MOUNTS_ROOT}/${target.name}") +
+                        " 2>/dev/null",
+                    timeoutSeconds = 10,
+                )
+            }
+        } else {
+            notice = context.getString(R.string.shared_folders_error_save)
+            removeTarget = null
+        }
+    }
+
+    ScaffoldPage(
         title = stringResource(R.string.shared_folders_title),
         onBack = onBack,
+        overlay = {
+            SharedFolderPickerDialog(
+                show = showPicker,
+                session = pickerSession,
+                context = context,
+                supervisor = shellSupervisor,
+                existing = mounts,
+                extraForbiddenRoots = rootfsPaths,
+                onDismiss = { showPicker = false },
+                onConfirm = onConfirmPicker,
+            )
+            GlassDialog(
+                show = removeTarget != null,
+                backdrop = currentGlassOverlayBackdrop(),
+                title = stringResource(R.string.shared_folders_remove_title),
+                summary = activeRemoveTarget?.let { target ->
+                    stringResource(R.string.shared_folders_remove_message, target.name, target.sourcePath)
+                },
+                onDismissRequest = { removeTarget = null },
+                onDismissFinished = { if (removeTarget == null) retainedRemoveTarget = null },
+            ) {
+                DialogActions(
+                    confirmText = stringResource(R.string.action_delete),
+                    destructive = true,
+                    confirmEnabled = activeRemoveTarget != null,
+                    onCancel = { removeTarget = null },
+                    onConfirm = { activeRemoveTarget?.let(onConfirmRemove) },
+                )
+            }
+        },
     ) {
         item(key = "mounts-card") {
-            EtaPreferenceGroup {
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(top = 8.dp, bottom = 12.dp),
+            ) {
                 if (mounts.isEmpty()) {
-                    EtaPreference(
+                    BasicComponent(
                         title = stringResource(R.string.shared_folders_empty),
                         summary = stringResource(R.string.shared_folders_entry_summary),
                     )
                 }
-                mounts.forEachIndexed { index, mount ->
+                mounts.forEach { mount ->
                     val missing = sourceExists[mount.sourcePath] == false
-                    if (index > 0) EtaPreferenceDivider(hasLeading = false)
-                    EtaPreference(
+                    BasicComponent(
                         title = mount.name,
                         summary = buildString {
                             append(mount.sourcePath)
@@ -144,7 +231,7 @@ internal fun SharedFoldersScreen(
                                 context.getString(
                                     R.string.shared_folders_mount_point,
                                     "${SharedFolderMounts.LINUX_MOUNTS_ROOT}/${mount.name}",
-                                )
+                                ),
                             )
                             if (missing) {
                                 append(" · ")
@@ -166,35 +253,30 @@ internal fun SharedFoldersScreen(
                         },
                     )
                 }
-                EtaPreferenceDivider(hasLeading = false)
-                EtaPreference(
+                BasicComponent(
                     title = stringResource(R.string.shared_folders_add),
                     titleColor = BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.primary),
                     startAction = {
-                        EtaPreferenceIcon(Icons.Rounded.Add, tint = MiuixTheme.colorScheme.primary)
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.primary,
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
                     },
-                    onClick = {
-                        if (TerminalRuntime.rootAvailable || Environment.isExternalStorageManager()) {
-                            showPicker = true
-                        } else {
-                            try {
-                                publicAccessLauncher.launch(Intent(
-                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                    Uri.parse("package:${context.packageName}"),
-                                ))
-                            } catch (_: android.content.ActivityNotFoundException) {
-                                notice = context.getString(R.string.capability_workspace_public_denied)
-                            }
-                        }
-                    },
+                    onClick = onAddMountClick,
                 )
             }
         }
-        // 失败提示紧贴列表出现，比页脚说明更靠前，进出带动画避免列表跳动。
         notice?.let { message ->
             item(key = "notice-card") {
-                EtaPreferenceGroup(modifier = Modifier.animateItem().padding(horizontal = EtaPreferenceDefaults.SidePadding).padding(bottom = EtaPreferenceDefaults.GroupSpacing)) {
-                    EtaPreference(
+                Card(
+                    modifier = Modifier
+                        .animateItem()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    BasicComponent(
                         title = message,
                         titleColor = BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.error),
                         endActions = {
@@ -216,97 +298,46 @@ internal fun SharedFoldersScreen(
                 text = stringResource(R.string.shared_folders_footer),
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.animateItem().padding(horizontal = 32.dp),
-            )
-        }
-    }
-
-    if (showPicker) {
-        SharedFolderPickerDialog(
-            context = context,
-            supervisor = shellSupervisor,
-            existing = mounts,
-            extraForbiddenRoots = rootfsPaths,
-            onDismiss = { showPicker = false },
-            onConfirm = { source, name ->
-                val updated = mounts + SharedFolderMount(name = name, sourcePath = source)
-                if (SharedFolderMounts.save(updated)) {
-                    mounts = updated
-                    refreshSources(updated)
-                    showPicker = false
-                } else {
-                    notice = context.getString(R.string.shared_folders_error_save)
-                }
-            },
-        )
-    }
-
-    removeTarget?.let { target ->
-        EtaWindowDialog(
-            show = true,
-            title = stringResource(R.string.shared_folders_remove_title),
-            summary = stringResource(R.string.shared_folders_remove_message, target.name, target.sourcePath),
-            onDismissRequest = { removeTarget = null },
-        ) {
-            MiuixDialogActions(
-                confirmText = stringResource(R.string.action_delete),
-                destructive = true,
-                onCancel = { removeTarget = null },
-                onConfirm = {
-                    val updated = mounts.filterNot { it.name == target.name }
-                    if (SharedFolderMounts.save(updated)) {
-                        mounts = updated
-                        removeTarget = null
-                        refreshSources(updated)
-                        coroutineScope.launch(Dispatchers.IO) {
-                            // 清理空的挂载点目录；仍有会话占用时 rmdir 失败，无副作用。
-                            runOneShotShell(
-                                processSupervisor = shellSupervisor,
-                                identity = TerminalRuntime.defaultIdentity(TerminalEnvironment.ANDROID),
-                                command = "rmdir " +
-                                    shellQuote("${SharedFolderMounts.ANDROID_MOUNTS_ROOT}/${target.name}") +
-                                    " 2>/dev/null",
-                                timeoutSeconds = 10,
-                            )
-                        }
-                    } else {
-                        notice = context.getString(R.string.shared_folders_error_save)
-                        removeTarget = null
-                    }
-                },
+                modifier = Modifier.animateItem().padding(horizontal = 28.dp),
             )
         }
     }
 }
 
-/** 批量探测源目录是否存在；name 只含安全字符，可直接拼进单引号。 */
-private fun probeSources(
-    supervisor: ShellProcessSupervisor,
-    mounts: List<SharedFolderMount>,
-): Map<String, Boolean> {
-    val script = mounts.joinToString("\n") { mount ->
-        "if [ -d ${shellQuote(mount.sourcePath)} ]; then echo '${mount.name} 1'; else echo '${mount.name} 0'; fi"
-    }
-    val result = runOneShotShell(
-        processSupervisor = supervisor,
-        identity = TerminalRuntime.defaultIdentity(TerminalEnvironment.ANDROID),
-        command = script,
-        timeoutSeconds = 15,
-    )
-    if (result.exitCode != 0) return emptyMap()
-    return result.output.decodeToString().lineSequence().mapNotNull { line ->
-        val parts = line.trim().split(" ")
-        if (parts.size == 2) parts[0] to (parts[1] == "1") else null
-    }.toMap()
-}
-
-/**
- * 目录选择弹层使用当前可用身份枚举目录；普通模式受 App 文件权限限制，
- * Root 模式可以访问系统目录。公共存储授权在进入弹层前按需申请。
- * 确认时挂载的是当前已列出内容的目录（path）；路径输入框只用于跳转。
- */
 @Composable
 private fun SharedFolderPickerDialog(
+    show: Boolean,
+    session: Int,
+    context: Context,
+    supervisor: ShellProcessSupervisor,
+    existing: List<SharedFolderMount>,
+    extraForbiddenRoots: List<String>,
+    onDismiss: () -> Unit,
+    onConfirm: (sourcePath: String, name: String) -> Unit,
+) {
+    GlassDialog(
+        show = show,
+        backdrop = currentGlassOverlayBackdrop(),
+        title = stringResource(R.string.shared_folders_picker_title),
+        onDismissRequest = onDismiss,
+    ) {
+        key(session) {
+            SharedFolderPickerBody(
+                show = show,
+                context = context,
+                supervisor = supervisor,
+                existing = existing,
+                extraForbiddenRoots = extraForbiddenRoots,
+                onDismiss = onDismiss,
+                onConfirm = onConfirm,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SharedFolderPickerBody(
+    show: Boolean,
     context: Context,
     supervisor: ShellProcessSupervisor,
     existing: List<SharedFolderMount>,
@@ -315,23 +346,30 @@ private fun SharedFolderPickerDialog(
     onConfirm: (sourcePath: String, name: String) -> Unit,
 ) {
     var path by remember { mutableStateOf("/sdcard") }
-    var pathInput by remember { mutableStateOf("/sdcard") }
+    val pathInputState = remember { TextFieldState("/sdcard") }
     var entries by remember { mutableStateOf<List<String>?>(null) }
     var browseError by remember { mutableStateOf<String?>(null) }
     var nameInput by remember { mutableStateOf("sdcard") }
     var nameTouched by remember { mutableStateOf(false) }
     var formError by remember { mutableStateOf<String?>(null) }
 
+    val nameState = rememberDraftTextFieldState(nameInput) {
+        nameInput = it
+        nameTouched = true
+        formError = null
+    }
+
     fun navigateTo(target: String) {
         val normalized = SharedFolderMounts.normalizeSourcePath(target) ?: "/"
         path = normalized
-        pathInput = normalized
+        pathInputState.setTextAndPlaceCursorAtEnd(normalized)
         browseError = null
         formError = null
         if (!nameTouched) nameInput = SharedFolderMounts.defaultName(normalized)
     }
 
-    LaunchedEffect(path) {
+    LaunchedEffect(show, path) {
+        if (!show) return@LaunchedEffect
         entries = null
         val result = withContext(Dispatchers.IO) {
             runOneShotShell(
@@ -354,134 +392,144 @@ private fun SharedFolderPickerDialog(
         }
     }
 
-    EtaWindowDialog(
-        show = true,
-        title = stringResource(R.string.shared_folders_picker_title),
-        onDismissRequest = onDismiss,
-    ) {
-        Column {
-            TextField(
-                value = pathInput,
-                onValueChange = { pathInput = it },
-                label = stringResource(R.string.shared_folders_path_label),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { navigateTo(pathInput) }),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (browseError != null) {
-                Text(
-                    text = browseError.orEmpty(),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.error,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 240.dp)
-                    .padding(top = 8.dp),
-            ) {
-                if (path != "/") {
-                    item(key = "..") {
-                        PickerRow(
-                            label = "../",
-                            onClick = {
-                                navigateTo(path.trimEnd('/').substringBeforeLast('/').ifBlank { "/" })
-                            },
-                        )
-                    }
-                }
-                when {
-                    entries == null -> item(key = "loading") {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            InfiniteProgressIndicator(size = 20.dp)
-                        }
-                    }
-                    entries.orEmpty().isEmpty() && browseError == null -> item(key = "empty") {
-                        Text(
-                            text = stringResource(R.string.shared_folders_picker_no_subfolders),
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
-                        )
-                    }
-                    else -> items(entries.orEmpty(), key = { it }) { entry ->
-                        PickerRow(
-                            label = entry,
-                            onClick = { navigateTo(path.trimEnd('/') + "/" + entry) },
-                        )
-                    }
+    val onValidateAndConfirm: () -> Unit = {
+        val sourceError = SharedFolderMounts.validateSource(path, existing, extraForbiddenRoots)
+        val errorText = when (sourceError) {
+            SharedFolderMounts.SourceError.INVALID_PATH ->
+                context.getString(R.string.shared_folders_error_path_invalid)
+            SharedFolderMounts.SourceError.FORBIDDEN_ROOT ->
+                context.getString(R.string.shared_folders_error_path_forbidden)
+            SharedFolderMounts.SourceError.DUPLICATE ->
+                context.getString(R.string.shared_folders_error_path_duplicate)
+            null -> when (SharedFolderMounts.validateName(nameInput, existing)) {
+                SharedFolderMounts.NameError.INVALID ->
+                    context.getString(R.string.shared_folders_error_name_invalid)
+                SharedFolderMounts.NameError.DUPLICATE ->
+                    context.getString(R.string.shared_folders_error_name_duplicate)
+                null -> if (existing.size >= SharedFolderMounts.MAX_MOUNTS) {
+                    context.getString(
+                        R.string.shared_folders_error_limit,
+                        SharedFolderMounts.MAX_MOUNTS,
+                    )
+                } else {
+                    null
                 }
             }
-            Text(
-                text = stringResource(R.string.shared_folders_selected_source, path),
-                style = MiuixTheme.textStyles.footnote1.copy(fontFamily = EtaMonospace),
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-            TextField(
-                value = nameInput,
-                onValueChange = {
-                    nameInput = it
-                    nameTouched = true
-                    formError = null
-                },
-                label = stringResource(R.string.shared_folders_name_label),
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-            )
-            formError?.let { error ->
-                Text(
-                    text = error,
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.error,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-            MiuixDialogActions(
-                confirmText = stringResource(R.string.shared_folders_add),
-                onCancel = onDismiss,
-                onConfirm = {
-                    val sourceError = SharedFolderMounts.validateSource(path, existing, extraForbiddenRoots)
-                    val errorText = when (sourceError) {
-                        SharedFolderMounts.SourceError.INVALID_PATH ->
-                            context.getString(R.string.shared_folders_error_path_invalid)
-                        SharedFolderMounts.SourceError.FORBIDDEN_ROOT ->
-                            context.getString(R.string.shared_folders_error_path_forbidden)
-                        SharedFolderMounts.SourceError.DUPLICATE ->
-                            context.getString(R.string.shared_folders_error_path_duplicate)
-                        null -> when (SharedFolderMounts.validateName(nameInput, existing)) {
-                            SharedFolderMounts.NameError.INVALID ->
-                                context.getString(R.string.shared_folders_error_name_invalid)
-                            SharedFolderMounts.NameError.DUPLICATE ->
-                                context.getString(R.string.shared_folders_error_name_duplicate)
-                            null -> if (existing.size >= SharedFolderMounts.MAX_MOUNTS) {
-                                context.getString(
-                                    R.string.shared_folders_error_limit,
-                                    SharedFolderMounts.MAX_MOUNTS,
-                                )
-                            } else {
-                                null
-                            }
-                        }
-                    }
-                    if (errorText != null) {
-                        formError = errorText
-                    } else {
-                        onConfirm(path, nameInput.trim())
-                    }
-                },
-                modifier = Modifier.padding(top = 12.dp),
-            )
+        }
+        if (errorText != null) {
+            formError = errorText
+        } else {
+            onConfirm(path, nameInput.trim())
         }
     }
+
+    Column {
+        GlassTextField(
+            state = pathInputState,
+            lineLimits = TextFieldLineLimits.SingleLine,
+            label = stringResource(R.string.shared_folders_path_label),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+            onKeyboardAction = { navigateTo(pathInputState.text.toString()) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (browseError != null) {
+            Text(
+                text = browseError.orEmpty(),
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 240.dp)
+                .padding(top = 8.dp),
+        ) {
+            if (path != "/") {
+                item(key = "..") {
+                    PickerRow(
+                        label = "../",
+                        onClick = {
+                            navigateTo(path.trimEnd('/').substringBeforeLast('/').ifBlank { "/" })
+                        },
+                    )
+                }
+            }
+            when {
+                entries == null -> item(key = "loading") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        InfiniteProgressIndicator(size = 20.dp)
+                    }
+                }
+                entries.orEmpty().isEmpty() && browseError == null -> item(key = "empty") {
+                    Text(
+                        text = stringResource(R.string.shared_folders_picker_no_subfolders),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
+                    )
+                }
+                else -> items(entries.orEmpty(), key = { it }) { entry ->
+                    PickerRow(
+                        label = entry,
+                        onClick = { navigateTo(path.trimEnd('/') + "/" + entry) },
+                    )
+                }
+            }
+        }
+        Text(
+            text = stringResource(R.string.shared_folders_selected_source, path),
+            style = MiuixTheme.textStyles.footnote1.copy(fontFamily = EtaMonospace),
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        GlassTextField(
+            lineLimits = TextFieldLineLimits.SingleLine,
+            state = nameState,
+            label = stringResource(R.string.shared_folders_name_label),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+        )
+        formError?.let { error ->
+            Text(
+                text = error,
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        DialogActions(
+            confirmText = stringResource(R.string.shared_folders_add),
+            onCancel = onDismiss,
+            onConfirm = onValidateAndConfirm,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+    }
+}
+
+private fun probeSources(
+    supervisor: ShellProcessSupervisor,
+    mounts: List<SharedFolderMount>,
+): Map<String, Boolean> {
+    val script = mounts.joinToString("\n") { mount ->
+        "if [ -d ${shellQuote(mount.sourcePath)} ]; then echo '${mount.name} 1'; else echo '${mount.name} 0'; fi"
+    }
+    val result = runOneShotShell(
+        processSupervisor = supervisor,
+        identity = TerminalRuntime.defaultIdentity(TerminalEnvironment.ANDROID),
+        command = script,
+        timeoutSeconds = 15,
+    )
+    if (result.exitCode != 0) return emptyMap()
+    return result.output.decodeToString().lineSequence().mapNotNull { line ->
+        val parts = line.trim().split(" ")
+        if (parts.size == 2) parts[0] to (parts[1] == "1") else null
+    }.toMap()
 }
 
 @Composable
@@ -499,7 +547,7 @@ private fun PickerRow(label: String, onClick: () -> Unit) {
             imageVector = Icons.Rounded.Folder,
             contentDescription = null,
             modifier = Modifier.size(18.dp),
-            tint = EtaPreferenceColors.Orange,
+            tint = MiuixTheme.colorScheme.primary,
         )
         Text(
             text = label,

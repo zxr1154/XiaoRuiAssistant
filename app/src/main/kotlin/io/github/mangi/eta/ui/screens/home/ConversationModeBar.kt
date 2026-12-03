@@ -10,7 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.agent.roleplay.ConversationModePreference
-import io.github.mangi.eta.ui.components.EtaChoiceChip
+import io.github.mangi.eta.ui.components.ChoiceChip
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -30,7 +30,7 @@ internal fun ConversationModeBar(
                 modifier = Modifier.weight(1f).padding(vertical = 8.dp),
             )
             listOf(ConversationModePreference.NORMAL to "普通", ConversationModePreference.FREEDOM to "破甲").forEach { (mode, title) ->
-                EtaChoiceChip(if (selectedMode == mode) "✓ $title" else title, selectedMode == mode, { onModeSelected(mode) },
+                ChoiceChip(if (selectedMode == mode) "✓ $title" else title, selectedMode == mode, { onModeSelected(mode) },
                     modifier = Modifier.testTag("conversation-mode-$mode"), enabled = enabled)
             }
         }

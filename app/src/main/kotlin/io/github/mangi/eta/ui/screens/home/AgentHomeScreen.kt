@@ -1,9 +1,10 @@
 package io.github.mangi.eta.ui.screens.home
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import io.github.mangi.eta.ui.components.chatConversationCompositionKey
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.ui.model.AgentChatHomeUiState
 import io.github.mangi.eta.ui.model.AgentModelPickerUiState
 import io.github.mangi.eta.ui.model.AgentHomeAction
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import io.github.mangi.eta.agent.roleplay.ConversationModePreference
@@ -33,6 +33,8 @@ internal fun AgentHomeScreen(
     conversationLoadFailed: Boolean = false,
     historyLoadState: ConversationHistoryLoadState = ConversationHistoryLoadState.Idle,
     isDrawerOpen: Boolean = false,
+    isBranching: Boolean = false,
+    topInset: Dp = 0.dp,
     modifier: Modifier = Modifier,
     onManageTemplates: () -> Unit = {},
 ) {
@@ -77,6 +79,8 @@ internal fun AgentHomeScreen(
                 conversationLoadFailed = conversationLoadFailed,
                 historyLoadState = historyLoadState,
                 isDrawerOpen = isDrawerOpen,
+                isBranching = isBranching,
+                topInset = topInset,
                 modifier = Modifier.weight(1f),
             )
         }

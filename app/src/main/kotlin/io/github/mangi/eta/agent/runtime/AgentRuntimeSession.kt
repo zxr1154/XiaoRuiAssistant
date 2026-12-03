@@ -1,10 +1,13 @@
 package io.github.mangi.eta.agent.runtime
 
 import io.github.mangi.eta.agent.model.AgentContextSnapshot
-import io.github.mangi.eta.agent.model.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.AgentToolBatchRecovery
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import io.github.mangi.eta.agent.runtime.archive.replayProjection
+import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
+import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 
 /**
  * 一次 Runtime run 的控制权和唯一终态。
@@ -18,6 +21,7 @@ internal class AgentRuntimeSession(
     eventSink: ((AgentEvent) -> Unit)? = null,
     resultSink: ((AgentRuntimeWire.RunResult) -> Unit)? = null,
     private val operation: String = AgentRuntimeWire.OP_CHAT,
+    private val beforeTerminalPublish: (AgentRuntimeWire.RunResult) -> Unit = {},
 ) {
     private enum class State {
         RUNNING,
@@ -62,6 +66,9 @@ internal class AgentRuntimeSession(
     val isTerminal: Boolean
         get() = lock.withLock { state == State.TERMINAL }
 
+    val isCommitting: Boolean
+        get() = lock.withLock { state == State.COMMITTING }
+
     fun emit(event: AgentEvent): Boolean =
         lock.withLock {
             if (state != State.RUNNING) return false
@@ -105,7 +112,20 @@ internal class AgentRuntimeSession(
         }
 
     private fun recordForReplay(event: AgentEvent) {
-        val projected = event.recoveryProjection() ?: return
+        val projected = event.replayProjection() ?: return
+        if (projected is AgentEvent.SubagentProgress) {
+            val existingIndex = replayEvents.indexOfLast {
+                it is AgentEvent.SubagentProgress &&
+                    it.round == projected.round &&
+                    it.toolCallId == projected.toolCallId
+            }
+            if (existingIndex >= 0) {
+                replayEvents[existingIndex] = projected
+            } else {
+                replayEvents += projected
+            }
+            return
+        }
         if (projected !is AgentEvent.AssistantBlockDelta) {
             replayEvents += projected
             return
@@ -143,6 +163,10 @@ internal class AgentRuntimeSession(
         val commitFailure = runCatching(beforePublish).exceptionOrNull()
         lock.withLock {
             state = State.TERMINAL
+        }
+        // 客户端收到结果即可续发；释放会话占用不能晚于结果，也不能持锁回调宿主。
+        beforeTerminalPublish(result)
+        lock.withLock {
             subscribers.forEach { it.resultSink(result) }
             subscribers.clear()
             replayEvents.clear()
@@ -166,6 +190,7 @@ internal class AgentRuntimeSession(
             )
         }
         controller.cancel()
+        beforeTerminalPublish(result)
         lock.withLock {
             subscribers.forEach { it.resultSink(result) }
             subscribers.clear()

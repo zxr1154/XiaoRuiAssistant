@@ -8,11 +8,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,27 +26,29 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
-import io.github.mangi.eta.ui.app.DaemonTaskUi
-import io.github.mangi.eta.ui.app.displayName
+import io.github.mangi.eta.ui.state.DaemonTaskUi
+import io.github.mangi.eta.ui.state.displayName
 import io.github.mangi.eta.ui.components.EtaMonospace
 import io.github.mangi.eta.ui.components.StatusSuccess
-import io.github.mangi.eta.ui.components.EtaWindowDialog
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** 守护任务列表面板；终端块视图与控制台视图共用。 */
 @Composable
 internal fun DaemonTasksDialog(
+    show: Boolean,
     tasks: List<DaemonTaskUi>,
     onDismiss: () -> Unit,
     onStop: (String) -> Unit,
     onLoadLogs: suspend (String) -> String,
 ) {
-    EtaWindowDialog(
-        show = true,
+    GlassDialog(
+        show = show,
+        backdrop = currentGlassOverlayBackdrop(),
         title = stringResource(R.string.terminal_daemon_tasks),
         onDismissRequest = onDismiss,
     ) {
@@ -164,13 +166,15 @@ private fun daemonStatusColor(task: DaemonTaskUi) = when {
 @Composable
 private fun daemonMeta(task: DaemonTaskUi): String {
     val environmentLabel = task.environment.displayName
-    val stateLabel = when (task.status) {
-        "completed" -> "已完成"
-        "failed" -> "执行失败"
-        "timed_out" -> "已超时"
-        "stopped" -> "已停止"
-        "interrupted" -> "已中断"
-        else -> stringResource(if (task.running) R.string.terminal_daemon_running else R.string.terminal_daemon_exited)
-    }
+    val stateLabel = stringResource(
+        when (task.status) {
+            "completed" -> R.string.ui_misc_daemon_completed
+            "failed" -> R.string.ui_misc_daemon_failed
+            "timed_out" -> R.string.ui_misc_daemon_timed_out
+            "stopped" -> R.string.ui_misc_daemon_stopped
+            "interrupted" -> R.string.ui_misc_daemon_interrupted
+            else -> if (task.running) R.string.terminal_daemon_running else R.string.terminal_daemon_exited
+        },
+    )
     return "$environmentLabel · ${task.identity} · $stateLabel"
 }

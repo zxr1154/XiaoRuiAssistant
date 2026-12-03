@@ -19,8 +19,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Stop
@@ -28,7 +31,7 @@ import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,8 +40,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
@@ -57,25 +63,28 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.terminal.isLinux
-import io.github.mangi.eta.ui.app.TerminalBlockUi
-import io.github.mangi.eta.ui.app.UserTerminalStore
+import io.github.mangi.eta.ui.state.TerminalBlockUi
+import io.github.mangi.eta.ui.state.UserTerminalStore
 import io.github.mangi.eta.ui.components.EtaMonospace
-import io.github.mangi.eta.ui.components.EtaTextButton
+import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.ansiPlainText
 import io.github.mangi.eta.ui.components.ansiToAnnotatedString
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
-import top.yukonga.miuix.kmp.basic.ListPopupColumn
-import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.glass.GlassPopup
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.glass.Copy
+import top.yukonga.miuix.kmp.icon.glass.Reply
 import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowListPopup
 
 /**
  * 用户手动终端：块式输出（命令、输出、退出码），给人用；与 AI 工具调用的任务模型分开。
@@ -87,8 +96,8 @@ internal fun UserTerminalScreen(
     onOpenEnvironment: () -> Unit,
     onOpenConsole: (() -> Unit)? = null,
 ) {
-    val state by store.uiState.collectAsState()
-    var input by remember { mutableStateOf("") }
+    val state by store.uiState.collectAsStateWithLifecycle()
+    val input = remember { TextFieldState() }
     var showTasks by remember { mutableStateOf(false) }
     var showSessions by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -108,7 +117,7 @@ internal fun UserTerminalScreen(
     val showLinuxGuide = state.environment.isLinux && !state.linuxReady
 
     fun submit() {
-        val command = input.trim()
+        val command = input.text.toString().trim()
         if (command.isEmpty()) return
         // 运行中输入发给前台进程 stdin，否则作为新命令执行。
         if (state.running) {
@@ -116,7 +125,7 @@ internal fun UserTerminalScreen(
         } else {
             store.send(command)
         }
-        input = ""
+        input.clearText()
     }
 
     Column(
@@ -150,7 +159,7 @@ internal fun UserTerminalScreen(
                 state.blocks.isEmpty() -> EmptyHint(state.failMessage)
                 else -> BlockList(
                     blocks = state.blocks,
-                    onReinput = { input = it },
+                    onReinput = { input.setTextAndPlaceCursorAtEnd(it) },
                 )
             }
         }
@@ -159,41 +168,38 @@ internal fun UserTerminalScreen(
                 input = input,
                 cwd = state.cwd,
                 running = state.running,
-                onInputChange = { input = it },
                 onSubmit = ::submit,
                 onStop = store::stop,
             )
         }
     }
 
-    if (showTasks) {
-        DaemonTasksDialog(
-            tasks = state.daemonTasks,
-            onDismiss = { showTasks = false },
-            onStop = store::stopDaemonTask,
-            onLoadLogs = store::daemonLogs,
-        )
-    }
+    DaemonTasksDialog(
+        show = showTasks,
+        tasks = state.daemonTasks,
+        onDismiss = { showTasks = false },
+        onStop = store::stopDaemonTask,
+        onLoadLogs = store::daemonLogs,
+    )
 
-    if (showSessions) {
-        SessionListDialog(
-            rows = state.sessions.map { session ->
-                SessionDialogRow(
-                    id = session.id,
-                    environment = session.environment,
-                    subtitle = session.cwd,
-                    active = session.id == state.activeSessionId,
-                    running = session.running,
-                    alive = session.alive,
-                )
-            },
-            onDismiss = { showSessions = false },
-            onSelect = store::switchSession,
-            onRestart = store::restartSession,
-            onClose = store::closeSession,
-            onNew = store::newSession,
-        )
-    }
+    SessionListDialog(
+        show = showSessions,
+        rows = state.sessions.map { session ->
+            SessionDialogRow(
+                id = session.id,
+                environment = session.environment,
+                subtitle = session.cwd,
+                active = session.id == state.activeSessionId,
+                running = session.running,
+                alive = session.alive,
+            )
+        },
+        onDismiss = { showSessions = false },
+        onSelect = store::switchSession,
+        onRestart = store::restartSession,
+        onClose = store::closeSession,
+        onNew = store::newSession,
+    )
 }
 
 @Composable
@@ -238,6 +244,7 @@ private fun CommandBlock(
     onReinput: (String) -> Unit,
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    var blockBounds by remember { mutableStateOf(Rect.Zero) }
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val colors = MiuixTheme.colorScheme
@@ -247,6 +254,7 @@ private fun CommandBlock(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .onGloballyPositioned { blockBounds = it.boundsInWindow() }
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -270,7 +278,6 @@ private fun CommandBlock(
                 modifier = Modifier.padding(top = 2.dp),
             )
             if (block.output.isNotEmpty()) {
-                // 原始输出含 ANSI 序列；整段重解析保证流式截断的序列在下一次到达后恢复。
                 val parsedOutput = remember(block.output) { ansiToAnnotatedString(block.output) }
                 Text(
                     text = parsedOutput,
@@ -284,6 +291,7 @@ private fun CommandBlock(
         BlockMenu(
             show = showMenu,
             hasOutput = block.output.isNotEmpty(),
+            anchorBounds = blockBounds,
             onDismiss = { showMenu = false },
             onCopyCommand = { scope.launch { clipboard.setPlainText(block.command) } },
             onCopyOutput = { scope.launch { clipboard.setPlainText(ansiPlainText(block.output)) } },
@@ -336,44 +344,44 @@ private suspend fun Clipboard.setPlainText(text: String) {
 private fun BlockMenu(
     show: Boolean,
     hasOutput: Boolean,
+    anchorBounds: Rect,
     onDismiss: () -> Unit,
     onCopyCommand: () -> Unit,
     onCopyOutput: () -> Unit,
     onReinput: () -> Unit,
 ) {
-    WindowListPopup(
-        show = show,
-        alignment = PopupPositionProvider.Align.Start,
-        onDismissRequest = onDismiss,
-    ) {
-        ListPopupColumn {
-            DropdownImpl(
-                text = stringResource(R.string.terminal_copy_command),
-                optionSize = 3,
-                isSelected = false,
-                index = 0,
-                onSelectedIndexChange = {
+    val copyCommandText = stringResource(R.string.terminal_copy_command)
+    val copyOutputText = stringResource(R.string.terminal_copy_output)
+    val reinputText = stringResource(R.string.terminal_reinput)
+    val overlayBackdrop = currentGlassOverlayBackdrop()
+    TopLayer {
+        GlassPopup(
+            show = show,
+            onDismissRequest = onDismiss,
+            anchorBounds = anchorBounds,
+            backdrop = overlayBackdrop,
+        ) {
+            GlassPopupItem(
+                text = copyCommandText,
+                icon = MiuixIcons.Glass.Copy,
+                onClick = {
                     onDismiss()
                     onCopyCommand()
                 },
             )
-            DropdownImpl(
-                text = stringResource(R.string.terminal_copy_output),
-                optionSize = 3,
-                isSelected = false,
-                index = 1,
+            GlassPopupItem(
+                text = copyOutputText,
+                icon = MiuixIcons.Glass.Copy,
                 enabled = hasOutput,
-                onSelectedIndexChange = {
+                onClick = {
                     onDismiss()
                     onCopyOutput()
                 },
             )
-            DropdownImpl(
-                text = stringResource(R.string.terminal_reinput),
-                optionSize = 3,
-                isSelected = false,
-                index = 2,
-                onSelectedIndexChange = {
+            GlassPopupItem(
+                text = reinputText,
+                icon = MiuixIcons.Glass.Reply,
+                onClick = {
                     onDismiss()
                     onReinput()
                 },
@@ -399,15 +407,14 @@ private fun SystemBlock(block: TerminalBlockUi) {
  */
 @Composable
 private fun InputPanel(
-    input: String,
+    input: TextFieldState,
     cwd: String,
     running: Boolean,
-    onInputChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onStop: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
-    val canSend = input.isNotBlank()
+    val canSend = input.text.isNotBlank()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -424,19 +431,18 @@ private fun InputPanel(
             )
         }
         TextField(
-            value = input,
-            onValueChange = onInputChange,
+            state = input,
+            lineLimits = TextFieldLineLimits.SingleLine,
             modifier = Modifier.fillMaxWidth(),
             label = stringResource(
                 if (running) R.string.terminal_input_running_hint else R.string.terminal_input_hint,
             ),
             useLabelAsPlaceholder = true,
-            singleLine = true,
             keyboardOptions = KeyboardOptions(
                 imeAction = ImeAction.Send,
                 autoCorrectEnabled = false,
             ),
-            keyboardActions = KeyboardActions(onSend = { onSubmit() }),
+            onKeyboardAction = { onSubmit() },
             textStyle = MiuixTheme.textStyles.body2.copy(fontFamily = EtaMonospace),
             trailingIcon = {
                 val stopMode = running && !canSend
@@ -529,7 +535,7 @@ internal fun TerminalPlaceholder(
             modifier = Modifier.padding(top = 14.dp),
         )
         if (actionText != null && onAction != null) {
-            EtaTextButton(
+            TextButton(
                 text = actionText,
                 onClick = onAction,
                 colors = ButtonDefaults.textButtonColorsPrimary(),
@@ -537,10 +543,10 @@ internal fun TerminalPlaceholder(
             )
         }
         if (secondaryActionText != null && onSecondaryAction != null) {
-            EtaTextButton(
+            TextButton(
                 text = secondaryActionText,
                 onClick = onSecondaryAction,
-                modifier = Modifier.padding(top = 8.dp),
+                modifier = Modifier.padding(top = 12.dp),
             )
         }
     }

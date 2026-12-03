@@ -9,6 +9,9 @@ import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.model.PromptTemplate
 import io.github.mangi.eta.data.model.PromptTemplateDocument
 import io.github.mangi.eta.data.model.PromptTemplateSelection
+import io.github.mangi.eta.data.repository.backup.EtaBackupDocument
+import io.github.mangi.eta.data.repository.backup.EtaBackupException
+import io.github.mangi.eta.data.repository.backup.EtaBackupRepository
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.runBlocking
@@ -60,7 +63,7 @@ class ConversationModeBackupTest {
     }
 
     @Test
-    fun cleanInstallationRestoreKeepsFreedomModeAndActuallyResolvesItsCustomTemplate() = runBlocking {
+    fun versionThreeBackupOnCleanInstallationRestoresFreedomModeAndItsCustomTemplate() = runBlocking {
         EtaDatabase.get(context).conversationDao().insertConversations(listOf(conversation("restored")))
         ConversationModePreference.setMode(context, "restored", ConversationModePreference.FREEDOM)
         PromptTemplateRepository.restoreDocument(context, PromptTemplateDocument(
@@ -69,12 +72,15 @@ class ConversationModeBackupTest {
         ))
         val output = ByteArrayOutputStream()
         EtaBackupRepository.export(context, output)
+        val legacy = json.decodeFromString<EtaBackupDocument>(output.toString(Charsets.UTF_8.name()))
+            .copy(schemaVersion = 3)
         EtaDatabase.closeForTests()
         context.deleteDatabase("eta.db")
         clearPreferences()
         assertEquals(ConversationModePreference.NORMAL, ConversationModePreference.getMode(context, "restored"))
 
-        EtaBackupRepository.import(context, ByteArrayInputStream(output.toByteArray()), forgetCredentials = {})
+        EtaBackupRepository.import(context, ByteArrayInputStream(json.encodeToString(legacy).toByteArray()),
+            forgetCredentials = {})
 
         val mode = ConversationModePreference.getMode(context, "restored")
         assertEquals(ConversationModePreference.FREEDOM, mode)
@@ -90,7 +96,7 @@ class ConversationModeBackupTest {
             .putString("__draft_mode", ConversationModePreference.FREEDOM)
             .putBoolean("legacy", true).putString("future-setting", "unchanged").commit()
         val before = ConversationModePreference.captureSnapshot(context)
-        val old = EtaBackupDocument(exportedAt = 0, conversations = listOf(conversation("existing")))
+        val old = EtaBackupDocument(schemaVersion = 3, exportedAt = 0, conversations = listOf(conversation("existing")))
         val encoded = json.encodeToString(JsonObject(json.encodeToJsonElement(old).jsonObject - "conversationModes"))
 
         EtaBackupRepository.import(context, ByteArrayInputStream(encoded.toByteArray()), forgetCredentials = {})

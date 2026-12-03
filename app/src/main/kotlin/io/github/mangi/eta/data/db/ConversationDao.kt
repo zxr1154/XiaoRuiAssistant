@@ -11,7 +11,7 @@ import androidx.room.Upsert
 @Dao
 internal interface ConversationDao : ChunkedTextDao {
     @Query(
-        "SELECT c.id, c.title, c.reasoning_effort, c.created_at, c.updated_at, c.model_id, " +
+        "SELECT c.id, c.title, c.reasoning_effort, c.created_at, c.updated_at, c.model_id, c.is_pinned, " +
             "(c.roleplay_json != '') AS has_roleplay, " +
             "m.id AS message_id, m.type AS message_type, m.tool_name, " +
             "COALESCE((SELECT substr(content, 1, 256) FROM agent_text_chunks " +
@@ -23,15 +23,15 @@ internal interface ConversationDao : ChunkedTextDao {
     )
     suspend fun conversationIndex(): List<ConversationIndexRow>
 
-    @Query("SELECT id, title, created_at, updated_at FROM conversations")
+    @Query("SELECT id, title, created_at, updated_at, is_pinned FROM conversations")
     suspend fun conversationIdentities(): List<ConversationIdentity>
 
-    @Query("UPDATE conversations SET title = :title, updated_at = :updatedAt WHERE id = :conversationId")
-    suspend fun updateConversationTitle(conversationId: String, title: String, updatedAt: Long)
+    @Query("UPDATE conversations SET title = :title, updated_at = :updatedAt, is_pinned = :isPinned WHERE id = :conversationId")
+    suspend fun updateConversationTitle(conversationId: String, title: String, updatedAt: Long, isPinned: Boolean = false)
 
     @Query(
         "SELECT id, title, thinking_enabled, reasoning_effort, " +
-            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id " +
+            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, is_pinned " +
             "FROM conversations WHERE id = :conversationId"
     )
     suspend fun conversationMetadataRow(conversationId: String): ConversationMetadata?
@@ -42,7 +42,7 @@ internal interface ConversationDao : ChunkedTextDao {
 
     @Query(
         "SELECT id, title, thinking_enabled, reasoning_effort, " +
-            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id " +
+            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, is_pinned " +
             "FROM conversations ORDER BY updated_at DESC"
     )
     suspend fun conversationMetadataRows(): List<ConversationMetadata>
@@ -52,7 +52,7 @@ internal interface ConversationDao : ChunkedTextDao {
 
     @Query(
         "SELECT id, title, thinking_enabled, reasoning_effort, " +
-            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id " +
+            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, is_pinned " +
             "FROM conversations ORDER BY updated_at DESC LIMIT :limit OFFSET :offset"
     )
     suspend fun conversationMetadataPage(limit: Int, offset: Int): List<ConversationMetadata>
@@ -73,6 +73,17 @@ internal interface ConversationDao : ChunkedTextDao {
     @Transaction
     suspend fun roleplayJson(conversationId: String): String? = roleplayJsonRow(conversationId)?.let {
         restoreText("conversations", conversationId, "roleplay", it)
+    }
+
+    @Query("UPDATE conversations SET roleplay_json = :roleplayJson WHERE id = :conversationId")
+    suspend fun updateRoleplayJsonRow(conversationId: String, roleplayJson: String)
+
+    @Transaction
+    suspend fun updateRoleplayJson(conversationId: String, roleplayJson: String) {
+        updateRoleplayJsonRow(
+            conversationId,
+            storeText("conversations", conversationId, "roleplay", roleplayJson),
+        )
     }
 
     @Query("SELECT * FROM conversation_messages ORDER BY conversation_id ASC, sort_index ASC")
@@ -109,6 +120,15 @@ internal interface ConversationDao : ChunkedTextDao {
 
     @Query("SELECT * FROM conversation_context_checkpoints ORDER BY conversation_id ASC LIMIT :limit OFFSET :offset")
     suspend fun contextCheckpointRowsPage(limit: Int, offset: Int): List<ConversationContextCheckpointEntity>
+
+    @Query("SELECT id, sort_index AS sortIndex, type, (trim(content) != '') AS hasContent, " +
+        "CASE WHEN type = 'system_notice' THEN content ELSE '' END AS noticeCode " +
+        "FROM conversation_messages WHERE conversation_id = :conversationId ORDER BY sort_index ASC")
+    suspend fun branchMessages(conversationId: String): List<io.github.mangi.eta.data.model.ConversationBranchMessage>
+
+    @Query("SELECT * FROM conversation_messages WHERE conversation_id = :conversationId " +
+        "AND sort_index > :after AND sort_index <= :through ORDER BY sort_index ASC LIMIT :limit")
+    suspend fun branchMessageRows(conversationId: String, after: Int, through: Int, limit: Int): List<ConversationMessageEntity>
 
     @Query("SELECT * FROM conversation_messages WHERE conversation_id = :conversationId ORDER BY sort_index ASC LIMIT :limit OFFSET :offset")
     suspend fun messageRowsPage(conversationId: String, limit: Int, offset: Int): List<ConversationMessageEntity>
@@ -164,6 +184,28 @@ internal interface ConversationDao : ChunkedTextDao {
 
     @Query("SELECT EXISTS(SELECT 1 FROM conversation_messages WHERE conversation_id = :conversationId AND id = :messageId AND type = 'assistant')")
     suspend fun hasAssistantMessage(conversationId: String, messageId: String): Boolean
+
+    @Query(
+        "SELECT * FROM conversation_messages WHERE conversation_id = :conversationId " +
+            "AND type = 'user' AND images_json != '[]' AND images_json != '' " +
+            "ORDER BY sort_index DESC LIMIT 1",
+    )
+    suspend fun latestUserMessageWithImagesRow(conversationId: String): ConversationMessageEntity?
+
+    @Transaction
+    suspend fun latestUserMessageWithImages(conversationId: String): ConversationMessageEntity? =
+        latestUserMessageWithImagesRow(conversationId)?.let { restoreMessage(it) }
+
+    @Query(
+        "SELECT * FROM conversation_messages WHERE conversation_id = :conversationId " +
+            "AND type = 'tool' AND tool_name = :toolName AND tool_status = 'Success' " +
+            "ORDER BY sort_index DESC LIMIT 1",
+    )
+    suspend fun latestSuccessfulToolMessageRow(conversationId: String, toolName: String): ConversationMessageEntity?
+
+    @Transaction
+    suspend fun latestSuccessfulToolMessage(conversationId: String, toolName: String): ConversationMessageEntity? =
+        latestSuccessfulToolMessageRow(conversationId, toolName)?.let { restoreMessage(it) }
 
     @Query("SELECT * FROM conversation_context_checkpoints WHERE conversation_id = :conversationId")
     suspend fun contextCheckpointRow(conversationId: String): ConversationContextCheckpointEntity?

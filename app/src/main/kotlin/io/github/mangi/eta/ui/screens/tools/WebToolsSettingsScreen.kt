@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,30 +24,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.data.model.WebHttpMethod
 import io.github.mangi.eta.data.model.WebToolBackend
-import io.github.mangi.eta.ui.components.EtaOverlayDropdownPreference
-import io.github.mangi.eta.ui.components.EtaPreference
-import io.github.mangi.eta.ui.components.EtaPreferenceDefaults
-import io.github.mangi.eta.ui.components.EtaPreferenceDivider
-import io.github.mangi.eta.ui.components.EtaPreferenceGroup
-import io.github.mangi.eta.ui.components.EtaPreferenceGroupTitle
-import io.github.mangi.eta.ui.components.EtaTextButton
+import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.ListEmptyState
-import io.github.mangi.eta.ui.components.MiuixScaffoldPage
+import io.github.mangi.eta.ui.components.ScaffoldPage
+import io.github.mangi.eta.ui.components.SettingsTextField
 import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.StatusSuccess
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -62,39 +57,43 @@ internal fun WebToolsSettingsScreen(onBack: () -> Unit) {
         settings.fetchBackend == WebToolBackend.DEEPSEEK
     val usesRemote = settings.searchBackend != WebToolBackend.BUILTIN ||
         settings.fetchBackend != WebToolBackend.BUILTIN
+    val searchBackendLabels = WebToolBackend.entries.map { it.searchLabel() }
+    val fetchBackendLabels = WebToolBackend.entries.map { it.fetchLabel() }
 
-    MiuixScaffoldPage(
+    ScaffoldPage(
         title = stringResource(R.string.web_tools_settings_title),
         onBack = onBack,
         modifier = Modifier.imePadding(),
     ) {
         if (!store.loaded) {
             item(key = "loading") { WebToolsLoadingState(store.message) }
-            return@MiuixScaffoldPage
-        }
-        item(key = "service_title") {
-            EtaPreferenceGroupTitle(stringResource(R.string.web_tools_group_service))
+            return@ScaffoldPage
         }
         item(key = "service") {
-            val searchBackendLabels = WebToolBackend.entries.map { it.searchLabel() }
-            val fetchBackendLabels = WebToolBackend.entries.map { it.fetchLabel() }
             Column {
-                EtaPreferenceGroup {
-                    EtaOverlayDropdownPreference(
+                SmallTitle(stringResource(R.string.web_tools_group_service))
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    val backdrop = currentGlassOverlayBackdrop()
+                    GlassDropdownPreference(
                         title = stringResource(R.string.web_tools_search_service),
                         items = searchBackendLabels,
                         selectedIndex = settings.searchBackend.ordinal,
+                        backdrop = backdrop,
                         onSelectedIndexChange = { index ->
                             WebToolBackend.entries.getOrNull(index)?.let {
                                 store.edit(settings.copy(searchBackend = it))
                             }
                         },
                     )
-                    EtaPreferenceDivider(hasLeading = false)
-                    EtaOverlayDropdownPreference(
+                    GlassDropdownPreference(
                         title = stringResource(R.string.web_tools_fetch_service),
                         items = fetchBackendLabels,
                         selectedIndex = settings.fetchBackend.ordinal,
+                        backdrop = backdrop,
                         onSelectedIndexChange = { index ->
                             WebToolBackend.entries.getOrNull(index)?.let {
                                 store.edit(settings.copy(fetchBackend = it))
@@ -102,12 +101,9 @@ internal fun WebToolsSettingsScreen(onBack: () -> Unit) {
                         },
                     )
                 }
-                WebToolsNote(
-                    stringResource(
-                        if (usesRemote) R.string.web_tools_overview_remote_note
-                        else R.string.web_tools_overview_builtin_note,
-                    ),
-                )
+                if (usesRemote) {
+                    WebToolsNote(stringResource(R.string.web_tools_overview_remote_note))
+                }
             }
         }
         if (usesDeepSeek) {
@@ -140,10 +136,9 @@ private fun DeepSeekWebSection(store: WebToolsSettingsStore) {
     val linked = store.hasProviderDeepSeekKey && credentials.deepSeekApiKey.isBlank()
 
     Column {
-        EtaPreferenceGroupTitle(stringResource(R.string.web_tools_backend_deepseek))
-        EtaPreferenceGroup {
+        WebSectionGroup(title = stringResource(R.string.web_tools_backend_deepseek)) {
             WebToolsFieldColumn {
-                WebToolsField(
+                SettingsTextField(
                     label = if (store.hasProviderDeepSeekKey) {
                         stringResource(R.string.web_tools_api_key_optional)
                     } else {
@@ -154,33 +149,21 @@ private fun DeepSeekWebSection(store: WebToolsSettingsStore) {
                     onChange = { store.editCredentials(credentials.copy(deepSeekApiKey = it.trim())) },
                 )
             }
-            EtaPreferenceDivider(hasLeading = false)
-            EtaPreference(
+            ExpandableHeaderRow(
                 title = stringResource(R.string.speech_advanced),
-                endActions = {
-                    Icon(
-                        imageVector = Icons.Rounded.ExpandMore,
-                        contentDescription = stringResource(
-                            if (advanced) R.string.speech_collapse else R.string.speech_expand,
-                        ),
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                        modifier = Modifier.rotate(chevronRotation),
-                    )
-                },
+                expanded = advanced,
+                chevronRotation = chevronRotation,
                 onClick = { advanced = !advanced },
             )
             AnimatedVisibility(visible = advanced) {
-                Column {
-                    EtaPreferenceDivider(hasLeading = false)
-                    WebToolsFieldColumn {
-                        WebToolsField(
-                            label = "Base URL",
-                            value = settings.deepSeek.baseUrl,
-                            onChange = {
-                                store.edit(settings.copy(deepSeek = settings.deepSeek.copy(baseUrl = it.trim())))
-                            },
-                        )
-                    }
+                WebToolsFieldColumn {
+                    SettingsTextField(
+                        label = "Base URL",
+                        value = settings.deepSeek.baseUrl,
+                        onChange = {
+                            store.edit(settings.copy(deepSeek = settings.deepSeek.copy(baseUrl = it.trim())))
+                        },
+                    )
                 }
             }
         }
@@ -202,98 +185,85 @@ private fun CustomSearchSection(store: WebToolsSettingsStore) {
     val chevronRotation by animateFloatAsState(if (advanced) 180f else 0f)
 
     Column {
-        EtaPreferenceGroupTitle(stringResource(R.string.web_tools_group_custom_search))
-        EtaPreferenceGroup {
-            EtaOverlayDropdownPreference(
+        WebSectionGroup(title = stringResource(R.string.web_tools_group_custom_search)) {
+            GlassDropdownPreference(
                 title = stringResource(R.string.web_tools_http_method),
                 items = WebHttpMethod.entries.map { it.name },
                 selectedIndex = config.method.ordinal,
+                backdrop = currentGlassOverlayBackdrop(),
                 onSelectedIndexChange = { index ->
                     WebHttpMethod.entries.getOrNull(index)?.let {
                         store.edit(settings.copy(customSearch = config.copy(method = it)))
                     }
                 },
             )
-            EtaPreferenceDivider(hasLeading = false)
             WebToolsFieldColumn {
-                WebToolsField(
+                SettingsTextField(
                     label = stringResource(R.string.web_tools_endpoint_url),
                     value = config.url,
                     onChange = { store.edit(settings.copy(customSearch = config.copy(url = it.trim()))) },
                 )
-                WebToolsField(
+                SettingsTextField(
                     label = stringResource(R.string.web_tools_api_key_optional),
                     value = credentials.customSearchApiKey,
                     secret = true,
                     onChange = { store.editCredentials(credentials.copy(customSearchApiKey = it.trim())) },
                 )
             }
-            EtaPreferenceDivider(hasLeading = false)
-            EtaPreference(
+            ExpandableHeaderRow(
                 title = stringResource(R.string.web_tools_mapping_and_template),
-                endActions = {
-                    Icon(
-                        imageVector = Icons.Rounded.ExpandMore,
-                        contentDescription = stringResource(
-                            if (advanced) R.string.speech_collapse else R.string.speech_expand,
-                        ),
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                        modifier = Modifier.rotate(chevronRotation),
-                    )
-                },
+                expanded = advanced,
+                chevronRotation = chevronRotation,
                 onClick = { advanced = !advanced },
             )
             AnimatedVisibility(visible = advanced) {
-                Column {
-                    EtaPreferenceDivider(hasLeading = false)
-                    WebToolsFieldColumn {
-                        if (config.method == WebHttpMethod.POST) {
-                            WebToolsField(
-                                label = stringResource(R.string.web_tools_body_template),
-                                value = config.bodyTemplate,
-                                singleLine = false,
-                                onChange = {
-                                    store.edit(settings.copy(customSearch = config.copy(bodyTemplate = it)))
-                                },
-                            )
-                        }
-                        WebToolsField(
-                            label = stringResource(R.string.web_tools_results_path),
-                            value = config.resultsPath,
-                            onChange = {
-                                store.edit(settings.copy(customSearch = config.copy(resultsPath = it.trim())))
-                            },
-                        )
-                        WebToolsField(
-                            label = stringResource(R.string.web_tools_title_field),
-                            value = config.titleField,
-                            onChange = {
-                                store.edit(settings.copy(customSearch = config.copy(titleField = it.trim())))
-                            },
-                        )
-                        WebToolsField(
-                            label = stringResource(R.string.web_tools_url_field),
-                            value = config.urlField,
-                            onChange = {
-                                store.edit(settings.copy(customSearch = config.copy(urlField = it.trim())))
-                            },
-                        )
-                        WebToolsField(
-                            label = stringResource(R.string.web_tools_snippet_field),
-                            value = config.snippetField,
-                            onChange = {
-                                store.edit(settings.copy(customSearch = config.copy(snippetField = it.trim())))
-                            },
-                        )
-                        WebToolsField(
-                            label = stringResource(R.string.web_tools_custom_headers),
-                            value = config.headersText,
+                WebToolsFieldColumn {
+                    if (config.method == WebHttpMethod.POST) {
+                        SettingsTextField(
+                            label = stringResource(R.string.web_tools_body_template),
+                            value = config.bodyTemplate,
                             singleLine = false,
                             onChange = {
-                                store.edit(settings.copy(customSearch = config.copy(headersText = it)))
+                                store.edit(settings.copy(customSearch = config.copy(bodyTemplate = it)))
                             },
                         )
                     }
+                    SettingsTextField(
+                        label = stringResource(R.string.web_tools_results_path),
+                        value = config.resultsPath,
+                        onChange = {
+                            store.edit(settings.copy(customSearch = config.copy(resultsPath = it.trim())))
+                        },
+                    )
+                    SettingsTextField(
+                        label = stringResource(R.string.web_tools_title_field),
+                        value = config.titleField,
+                        onChange = {
+                            store.edit(settings.copy(customSearch = config.copy(titleField = it.trim())))
+                        },
+                    )
+                    SettingsTextField(
+                        label = stringResource(R.string.web_tools_url_field),
+                        value = config.urlField,
+                        onChange = {
+                            store.edit(settings.copy(customSearch = config.copy(urlField = it.trim())))
+                        },
+                    )
+                    SettingsTextField(
+                        label = stringResource(R.string.web_tools_snippet_field),
+                        value = config.snippetField,
+                        onChange = {
+                            store.edit(settings.copy(customSearch = config.copy(snippetField = it.trim())))
+                        },
+                    )
+                    SettingsTextField(
+                        label = stringResource(R.string.web_tools_custom_headers),
+                        value = config.headersText,
+                        singleLine = false,
+                        onChange = {
+                            store.edit(settings.copy(customSearch = config.copy(headersText = it)))
+                        },
+                    )
                 }
             }
         }
@@ -310,89 +280,114 @@ private fun CustomFetchSection(store: WebToolsSettingsStore) {
     val chevronRotation by animateFloatAsState(if (advanced) 180f else 0f)
 
     Column {
-        EtaPreferenceGroupTitle(stringResource(R.string.web_tools_group_custom_fetch))
-        EtaPreferenceGroup {
-            EtaOverlayDropdownPreference(
+        WebSectionGroup(title = stringResource(R.string.web_tools_group_custom_fetch)) {
+            GlassDropdownPreference(
                 title = stringResource(R.string.web_tools_http_method),
                 items = WebHttpMethod.entries.map { it.name },
                 selectedIndex = config.method.ordinal,
+                backdrop = currentGlassOverlayBackdrop(),
                 onSelectedIndexChange = { index ->
                     WebHttpMethod.entries.getOrNull(index)?.let {
                         store.edit(settings.copy(customFetch = config.copy(method = it)))
                     }
                 },
             )
-            EtaPreferenceDivider(hasLeading = false)
             WebToolsFieldColumn {
-                WebToolsField(
+                SettingsTextField(
                     label = stringResource(R.string.web_tools_endpoint_url),
                     value = config.url,
                     onChange = { store.edit(settings.copy(customFetch = config.copy(url = it.trim()))) },
                 )
-                WebToolsField(
+                SettingsTextField(
                     label = stringResource(R.string.web_tools_api_key_optional),
                     value = credentials.customFetchApiKey,
                     secret = true,
                     onChange = { store.editCredentials(credentials.copy(customFetchApiKey = it.trim())) },
                 )
             }
-            EtaPreferenceDivider(hasLeading = false)
-            EtaPreference(
+            ExpandableHeaderRow(
                 title = stringResource(R.string.web_tools_mapping_and_template),
-                endActions = {
-                    Icon(
-                        imageVector = Icons.Rounded.ExpandMore,
-                        contentDescription = stringResource(
-                            if (advanced) R.string.speech_collapse else R.string.speech_expand,
-                        ),
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                        modifier = Modifier.rotate(chevronRotation),
-                    )
-                },
+                expanded = advanced,
+                chevronRotation = chevronRotation,
                 onClick = { advanced = !advanced },
             )
             AnimatedVisibility(visible = advanced) {
-                Column {
-                    EtaPreferenceDivider(hasLeading = false)
-                    WebToolsFieldColumn {
-                        if (config.method == WebHttpMethod.POST) {
-                            WebToolsField(
-                                label = stringResource(R.string.web_tools_body_template),
-                                value = config.bodyTemplate,
-                                singleLine = false,
-                                onChange = {
-                                    store.edit(settings.copy(customFetch = config.copy(bodyTemplate = it)))
-                                },
-                            )
-                        }
-                        WebToolsField(
-                            label = stringResource(R.string.web_tools_content_field),
-                            value = config.contentField,
-                            onChange = {
-                                store.edit(settings.copy(customFetch = config.copy(contentField = it.trim())))
-                            },
-                        )
-                        WebToolsField(
-                            label = stringResource(R.string.web_tools_title_field),
-                            value = config.titleField,
-                            onChange = {
-                                store.edit(settings.copy(customFetch = config.copy(titleField = it.trim())))
-                            },
-                        )
-                        WebToolsField(
-                            label = stringResource(R.string.web_tools_custom_headers),
-                            value = config.headersText,
+                WebToolsFieldColumn {
+                    if (config.method == WebHttpMethod.POST) {
+                        SettingsTextField(
+                            label = stringResource(R.string.web_tools_body_template),
+                            value = config.bodyTemplate,
                             singleLine = false,
                             onChange = {
-                                store.edit(settings.copy(customFetch = config.copy(headersText = it)))
+                                store.edit(settings.copy(customFetch = config.copy(bodyTemplate = it)))
                             },
                         )
                     }
+                    SettingsTextField(
+                        label = stringResource(R.string.web_tools_content_field),
+                        value = config.contentField,
+                        onChange = {
+                            store.edit(settings.copy(customFetch = config.copy(contentField = it.trim())))
+                        },
+                    )
+                    SettingsTextField(
+                        label = stringResource(R.string.web_tools_title_field),
+                        value = config.titleField,
+                        onChange = {
+                            store.edit(settings.copy(customFetch = config.copy(titleField = it.trim())))
+                        },
+                    )
+                    SettingsTextField(
+                        label = stringResource(R.string.web_tools_custom_headers),
+                        value = config.headersText,
+                        singleLine = false,
+                        onChange = {
+                            store.edit(settings.copy(customFetch = config.copy(headersText = it)))
+                        },
+                    )
                 }
             }
         }
         WebToolsNote(stringResource(R.string.web_tools_custom_fetch_note))
     }
+}
+
+@Composable
+private fun WebSectionGroup(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    SmallTitle(title)
+    Card(
+        modifier = Modifier
+            .padding(horizontal = 12.dp)
+            .padding(bottom = 12.dp),
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun ExpandableHeaderRow(
+    title: String,
+    expanded: Boolean,
+    chevronRotation: Float,
+    onClick: () -> Unit,
+) {
+    BasicComponent(
+        title = title,
+        endActions = {
+            Icon(
+                imageVector = Icons.Rounded.ExpandMore,
+                contentDescription = stringResource(
+                    if (expanded) R.string.speech_collapse else R.string.speech_expand,
+                ),
+                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                modifier = Modifier.rotate(chevronRotation),
+            )
+        },
+        onClick = onClick,
+    )
 }
 
 @Composable
@@ -413,12 +408,7 @@ private fun WebToolBackend.fetchLabel(): String = stringResource(
 
 @Composable
 private fun WebToolsNote(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        style = MiuixTheme.textStyles.footnote2,
-        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        modifier = modifier.padding(horizontal = 32.dp, vertical = 8.dp),
-    )
+    FooterHint(text = text, modifier = modifier)
 }
 
 @Composable
@@ -447,50 +437,17 @@ private fun WebToolsFieldColumn(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun WebToolsField(
-    label: String,
-    value: String,
-    secret: Boolean = false,
-    singleLine: Boolean = true,
-    onChange: (String) -> Unit,
-) {
-    var visible by rememberSaveable(label) { mutableStateOf(false) }
-    TextField(
-        value = value,
-        onValueChange = onChange,
-        label = label,
-        singleLine = singleLine,
-        maxLines = if (singleLine) 1 else 5,
-        modifier = Modifier.fillMaxWidth(),
-        visualTransformation = if (secret && !visible) PasswordVisualTransformation() else VisualTransformation.None,
-        trailingIcon = if (secret) {
-            {
-                IconButton(onClick = { visible = !visible }) {
-                    Icon(
-                        imageVector = if (visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                        contentDescription = stringResource(
-                            if (visible) R.string.page_hide_bb0e7e else R.string.page_show_71b677,
-                        ),
-                    )
-                }
-            }
-        } else {
-            null
-        },
-    )
-}
-
-@Composable
 private fun WebToolsSaveBlock(store: WebToolsSettingsStore) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = EtaPreferenceDefaults.SidePadding)
-            .padding(top = 12.dp),
+            .padding(horizontal = 12.dp)
+            .padding(top = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        EtaTextButton(
-            text = stringResource(if (store.saving) R.string.speech_saving else R.string.speech_save),
+        val text = stringResource(if (store.saving) R.string.speech_saving else R.string.speech_save)
+        TextButton(
+            text = text,
             enabled = store.loaded && !store.saving,
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.textButtonColorsPrimary(),

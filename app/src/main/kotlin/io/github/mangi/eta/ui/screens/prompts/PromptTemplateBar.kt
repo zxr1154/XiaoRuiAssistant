@@ -2,11 +2,11 @@ package io.github.mangi.eta.ui.screens.prompts
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,12 +21,12 @@ import io.github.mangi.eta.agent.roleplay.ConversationModePreference
 import io.github.mangi.eta.data.model.PromptTemplateDocument
 import io.github.mangi.eta.data.model.PromptTemplateSelection
 import io.github.mangi.eta.data.repository.PromptTemplateRepository
-import io.github.mangi.eta.ui.components.EtaTextButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** A conversation-local override; automatic follows model/provider/default bindings. */
@@ -43,7 +43,7 @@ internal fun PromptTemplateBar(
     var saveError by remember(conversationId) { mutableStateOf<String?>(null) }
     if (flow == null) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            EtaTextButton("提示模板不可用 · 管理", onClick = onManage, modifier = Modifier.testTag("prompt-template-manage"))
+            TextButton("提示模板不可用 · 管理", onClick = onManage, modifier = Modifier.testTag("prompt-template-manage"))
         }
         return
     }
@@ -60,9 +60,9 @@ internal fun PromptTemplateBar(
     }
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            EtaTextButton("提示模板：${preview.label}", onClick = { choosing = true }, enabled = enabled && !saving,
+            TextButton("提示模板：${preview.label}", onClick = { choosing = true }, enabled = enabled && !saving,
                 modifier = Modifier.weight(1f, fill = false).testTag("prompt-template-select"))
-            EtaTextButton("管理", onClick = onManage, enabled = !saving, modifier = Modifier.testTag("prompt-template-manage"))
+            TextButton("管理", onClick = onManage, enabled = !saving, modifier = Modifier.testTag("prompt-template-manage"))
         }
         Text(preview.detail, style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,

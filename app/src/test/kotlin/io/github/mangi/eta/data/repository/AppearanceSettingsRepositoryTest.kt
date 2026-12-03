@@ -26,7 +26,6 @@ class AppearanceSettingsRepositoryTest {
             themeMode = AppearanceThemeMode.DARK,
             monetEnabled = true,
             accentColor = AppearanceAccentColor.TEAL,
-            interfaceScale = 0.9f,
         )
 
         try {
@@ -54,11 +53,13 @@ class AppearanceSettingsRepositoryTest {
         val before = AppearanceSettingsRepository.settings()
         try {
             AppearanceSettingsRepository.update { it.copy(monetEnabled = true) }
-            AppearanceSettingsRepository.update { it.copy(blurEnabled = false) }
+            AppearanceSettingsRepository.update { it.copy(pureBlackEnabled = true) }
+            AppearanceSettingsRepository.update { it.copy(progressiveBlurEnabled = false) }
 
             val actual = AppearanceSettingsRepository.settings()
             assertEquals(true, actual.monetEnabled)
-            assertEquals(false, actual.blurEnabled)
+            assertEquals(true, actual.pureBlackEnabled)
+            assertEquals(false, actual.progressiveBlurEnabled)
         } finally {
             AppearanceSettingsRepository.update(before)
         }

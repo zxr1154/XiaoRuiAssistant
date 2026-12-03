@@ -15,10 +15,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -36,7 +36,6 @@ import io.github.mangi.eta.data.model.PromptTemplateDocument
 import io.github.mangi.eta.data.model.PromptTemplateSelection
 import io.github.mangi.eta.data.repository.PromptTemplateRepository
 import io.github.mangi.eta.data.repository.ProviderRepository
-import io.github.mangi.eta.ui.components.EtaPreference
 import java.io.File
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -45,12 +44,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
-import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
+import org.junit.Test
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @RunWith(RobolectricTestRunner::class)
@@ -94,9 +95,11 @@ class PromptTemplatesUiTest {
     @Test fun conversationSelectionIsPersistedWithoutChangingAnotherConversation() {
         ui.setContent {
             MiuixTheme {
-                Column(Modifier.fillMaxSize()) {
-                    EtaPreference(title = "当前会话", summary = "本会话选择的模板只影响后续请求。")
-                    PromptTemplateBar(conversationId = "story-1", enabled = true, onManage = {})
+                Scaffold {
+                    Column(Modifier.fillMaxSize()) {
+                        BasicComponent(title = "当前会话", summary = "本会话选择的模板只影响后续请求。")
+                        PromptTemplateBar(conversationId = "story-1", enabled = true, onManage = {})
+                    }
                 }
             }
         }

@@ -8,6 +8,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import io.github.mangi.eta.agent.terminal.linux.AlpineEnvironmentPaths
+import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
+import io.github.mangi.eta.agent.terminal.linux.SharedFolderMount
 
 class TerminalExecutionContextTest {
     @get:Rule val temporary = TemporaryFolder()
@@ -72,9 +75,37 @@ class TerminalExecutionContextTest {
 
         val description = context.description(rootAvailable = false)
         assertTrue(context.linuxReady)
-        assertTrue(description.contains("debian，backend=proot，identity=user，ready=true"))
+        assertFalse(context.linuxCommonToolsReady)
+        assertTrue(context.linuxInstalledProfiles.isEmpty())
+        assertTrue(description.contains("debian，backend=proot，identity=user，ready=true，common_tools=false，profiles=none"))
         assertTrue(description.contains(JSONObject.quote(workspace)))
         assertFalse(description.contains(workspace))
         assertFalse(description.contains(rootfs.path))
+
+        File(rootfs, AlpineEnvironmentPaths.COMMON_TOOLS_MARKER).writeText("toolset=${AlpineEnvironmentPaths.TOOLSET_REVISION}\n")
+        File(rootfs, AlpineEnvironmentPaths.PYTHON_TOOLS_MARKER).writeText("profile=${AlpineEnvironmentPaths.PYTHON_TOOLS_REVISION}\n")
+        File(rootfs, AlpineEnvironmentPaths.APK_ANALYSIS_MARKER).writeText("profile=${AlpineEnvironmentPaths.APK_ANALYSIS_REVISION}\n")
+        assertTrue(context.linuxCommonToolsReady)
+        assertEquals(listOf("python", "apk_analysis"), context.linuxInstalledProfiles)
+        assertTrue(
+            context.description(rootAvailable = false)
+                .contains("ready=true，common_tools=true，profiles=python/apk_analysis"),
+        )
+    }
+
+    @Test fun descriptionIncludesConfiguredSharedFolderMappings() {
+        val context = TerminalExecutionContext(
+            linuxEnvironment = TerminalEnvironment.DEBIAN,
+            linuxRootfsPath = File(temporary.root, "terminal-user/proot/debian/rootfs").path,
+            userWorkspacePath = "/eta/workspace",
+            sharedMounts = listOf(
+                SharedFolderMount(name = "Download", sourcePath = "/sdcard/Download"),
+                SharedFolderMount(name = "repos", sourcePath = "/sdcard/Projects"),
+            ),
+        )
+        val description = context.description(rootAvailable = false)
+        assertTrue(description.contains("\"/workspace/mounts/Download\" <-> \"/sdcard/Download\""))
+        assertTrue(description.contains("\"/workspace/mounts/repos\" <-> \"/sdcard/Projects\""))
+        assertTrue(description.contains("同一物理文件夹"))
     }
 }

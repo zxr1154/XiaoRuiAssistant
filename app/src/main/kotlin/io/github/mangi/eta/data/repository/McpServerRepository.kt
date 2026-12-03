@@ -1,6 +1,9 @@
 package io.github.mangi.eta.data.repository
 
 import android.content.Context
+import androidx.room.withTransaction
+import io.github.mangi.eta.R
+import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.db.toDomain
 import io.github.mangi.eta.data.db.toEntity
@@ -20,8 +23,12 @@ internal object McpServerRepository {
         }
     }
 
-    fun serversFlow(): Flow<List<McpServerSetting>> = dao().serversFlow().map { entities ->
-        entities.map { it.toDomain() }
+    fun serversFlow(): Flow<List<McpServerSetting>> = dao().serversFlowRows().map { rows ->
+        val db = EtaDatabase.get(context())
+        db.withTransaction {
+            val serverDao = db.mcpServerDao()
+            rows.map { serverDao.restoreServer(it).toDomain() }
+        }
     }
 
     suspend fun servers(): List<McpServerSetting> = dao().servers().map { it.toDomain() }
@@ -47,20 +54,28 @@ internal object McpServerRepository {
     }
 
     suspend fun update(server: McpServerSetting, bearerToken: String? = null) {
-        val previous = requireNotNull(serverById(server.id)) { "MCP 服务器不存在" }
-        val secretStore = secrets()
-        val previousToken = secretStore.bearerToken(server.id)
-        val changesSecret = bearerToken != null || server.authorizationType == McpAuthorizationType.NONE
+        val previous = requireNotNull(serverById(server.id)) {
+            AppStrings.get(R.string.repo_err_mcp_server_not_found, "MCP 服务器不存在")
+        }
+        val changesSecret = bearerToken != null ||
+            (previous.authorizationType != McpAuthorizationType.NONE &&
+                server.authorizationType == McpAuthorizationType.NONE)
+        val secretStore = if (changesSecret) secrets() else null
+        val previousToken = secretStore?.bearerToken(server.id)
         val updated = if (bearerToken != null) {
             server.copy(lastProtocolVersion = null, toolsExpireAt = null)
         } else {
             server
         }
-        if (changesSecret) updateSecret(secretStore, updated, bearerToken.orEmpty())
+        if (changesSecret && secretStore != null) {
+            updateSecret(secretStore, updated, bearerToken.orEmpty())
+        }
         try {
-            require(dao().update(updated.toEntity()) == 1) { "MCP 服务器不存在" }
+            require(dao().update(updated.toEntity()) == 1) {
+                AppStrings.get(R.string.repo_err_mcp_server_not_found, "MCP 服务器不存在")
+            }
         } catch (failure: Throwable) {
-            if (changesSecret) runCatching {
+            if (changesSecret && secretStore != null) runCatching {
                 updateSecret(secretStore, previous, previousToken.orEmpty())
             }
             throw failure
@@ -68,19 +83,42 @@ internal object McpServerRepository {
     }
 
     suspend fun setToolEnabled(serverId: String, toolName: String, enabled: Boolean) {
-        val server = requireNotNull(serverById(serverId)) { "MCP 服务器不存在" }
+        val server = requireNotNull(serverById(serverId)) {
+            AppStrings.get(R.string.repo_err_mcp_server_not_found, "MCP 服务器不存在")
+        }
         val names = server.enabledToolNames.toMutableSet()
         if (enabled) names += toolName else names -= toolName
         update(server.copy(enabledToolNames = names))
     }
 
+    suspend fun setAllToolsEnabled(serverId: String, enabled: Boolean) {
+        val server = requireNotNull(serverById(serverId)) {
+            AppStrings.get(R.string.repo_err_mcp_server_not_found, "MCP 服务器不存在")
+        }
+        val names = if (enabled) server.tools.mapTo(linkedSetOf()) { it.name } else emptySet()
+        update(server.copy(enabledToolNames = names))
+    }
+
+    suspend fun setAllServersToolsEnabled(enabled: Boolean) {
+        servers().forEach { server ->
+            val names = if (enabled) server.tools.mapTo(linkedSetOf()) { it.name } else emptySet()
+            if (names != server.enabledToolNames) {
+                update(server.copy(enabledToolNames = names))
+            }
+        }
+    }
+
     suspend fun delete(serverId: String) {
-        val previous = requireNotNull(serverById(serverId)) { "MCP 服务器不存在" }
+        val previous = requireNotNull(serverById(serverId)) {
+            AppStrings.get(R.string.repo_err_mcp_server_not_found, "MCP 服务器不存在")
+        }
         val secretStore = secrets()
         val previousToken = secretStore.bearerToken(serverId)
         secretStore.clear(serverId)
         try {
-            require(dao().delete(serverId) == 1) { "MCP 服务器不存在" }
+            require(dao().delete(serverId) == 1) {
+                AppStrings.get(R.string.repo_err_mcp_server_not_found, "MCP 服务器不存在")
+            }
         } catch (failure: Throwable) {
             runCatching { updateSecret(secretStore, previous, previousToken.orEmpty()) }
             throw failure

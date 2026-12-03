@@ -10,29 +10,45 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.roleplay.CharacterCardFormat
 import io.github.mangi.eta.agent.roleplay.CharacterMacros
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
-import io.github.mangi.eta.ui.app.CharacterLibraryStore
-import io.github.mangi.eta.ui.components.EtaArrowPreference
-import io.github.mangi.eta.ui.components.EtaPreferenceDivider
-import io.github.mangi.eta.ui.components.EtaPreferenceGroup
-import io.github.mangi.eta.ui.components.EtaPreferenceGroupTitle
-import io.github.mangi.eta.ui.components.EtaSwitchPreference
-import io.github.mangi.eta.ui.components.EtaWindowDialog
+import io.github.mangi.eta.ui.state.CharacterLibraryStore
+import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.ItemDescriptionDialog
-import io.github.mangi.eta.ui.components.MiuixDialogActions
-import io.github.mangi.eta.ui.components.MiuixScaffoldPage
+import io.github.mangi.eta.ui.components.ScaffoldPage
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.navigation.AppRoute
-import top.yukonga.miuix.kmp.basic.BasicComponentColors
+import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+@Composable
+internal fun greetingTitle(index: Int): String =
+    if (index == 0) stringResource(R.string.character_greeting_default)
+    else stringResource(R.string.character_greeting_numbered, index + 1)
 
-internal fun greetingTitle(index: Int) = if (index == 0) "默认开场白" else "开场白 ${index + 1}"
+private sealed interface CharacterPreviewTitle {
+    data object Description : CharacterPreviewTitle
+    data class Greeting(val index: Int) : CharacterPreviewTitle
+}
 
-private data class CharacterTextPreview(val title: String, val text: String)
+@Composable
+private fun CharacterPreviewTitle.resolve(): String = when (this) {
+    CharacterPreviewTitle.Description -> stringResource(R.string.character_section_description)
+    is CharacterPreviewTitle.Greeting -> greetingTitle(index)
+}
+
+private data class CharacterTextPreview(val title: CharacterPreviewTitle, val text: String)
 
 @Composable
 internal fun CharacterDetailScreen(
@@ -45,6 +61,8 @@ internal fun CharacterDetailScreen(
     var showCompatibility by rememberSaveable(id) { mutableStateOf(false) }
     var showDeleteConfirm by rememberSaveable(id) { mutableStateOf(false) }
     var preview by remember(id) { mutableStateOf<CharacterTextPreview?>(null) }
+    var retainedPreview by remember(id) { mutableStateOf<CharacterTextPreview?>(null) }
+    if (preview != null) retainedPreview = preview
     val pngExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) {
         if (it != null) store.export(id, CharacterCardFormat.PNG, it)
     }
@@ -54,13 +72,75 @@ internal fun CharacterDetailScreen(
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) store.changeAvatar(id, uri)
     }
-    val profile = store.selected?.takeIf { it.id == id }
-    MiuixScaffoldPage(title = "", onBack = onBack, compactTitle = true) {
+    val profile = store.profileFor(id)
+    val defaultUserName = stringResource(R.string.character_default_user_name)
+    val userName = if (store.usePersona) store.persona.name.ifBlank { defaultUserName } else defaultUserName
+    val exportFallbackName = stringResource(R.string.character_export_default_basename)
+    val loadStateText = stringResource(
+        if (store.isLoadingDetail) R.string.character_detail_loading else R.string.character_detail_load_failed,
+    )
+    val usePersonaTitle = stringResource(R.string.character_detail_use_persona)
+    val personaNameSummary = store.persona.name.ifBlank { stringResource(R.string.character_persona_name_unset) }
+    val editPersonaTitle = stringResource(R.string.character_detail_edit_persona)
+    val greetingsSectionTitle = stringResource(R.string.character_section_greetings)
+    val manageSectionTitle = stringResource(R.string.character_detail_section_manage)
+    val editCharacterTitle = stringResource(R.string.character_action_edit)
+    val memoryTitle = stringResource(R.string.character_memory_title)
+    val memorySummary = stringResource(R.string.character_detail_memory_summary)
+    val duplicateTitle = stringResource(R.string.character_action_duplicate)
+    val exportPngTitle = stringResource(R.string.character_action_export_png)
+    val exportJsonTitle = stringResource(R.string.character_action_export_json)
+    val compatibilityTitle = stringResource(R.string.character_detail_compatibility_title)
+    val compatibilitySummary = if (store.compatibilityWarnings.isNotEmpty()) {
+        pluralStringResource(
+            R.plurals.character_detail_compatibility_summary,
+            store.compatibilityWarnings.size,
+            store.compatibilityWarnings.size,
+        )
+    } else ""
+    val deleteCharacterTitle = stringResource(R.string.character_action_delete)
+    val deleteConfirmText = stringResource(R.string.action_delete)
+    val deleteMessage = profile?.let {
+        stringResource(R.string.character_delete_confirm_message, it.card.name)
+    }.orEmpty()
+    val activePreview = preview ?: retainedPreview
+    val activePreviewTitle = activePreview?.title?.resolve().orEmpty()
+
+    ScaffoldPage(
+        title = "",
+        onBack = onBack,
+        compactTitle = true,
+        overlay = {
+            GlassDialog(
+                show = showDeleteConfirm && profile != null,
+                backdrop = currentGlassOverlayBackdrop(),
+                title = deleteCharacterTitle,
+                summary = deleteMessage,
+                onDismissRequest = { showDeleteConfirm = false },
+            ) {
+                DialogActions(
+                    confirmText = deleteConfirmText,
+                    destructive = true,
+                    confirmEnabled = !store.busy && profile != null,
+                    onCancel = { showDeleteConfirm = false },
+                    onConfirm = {
+                        showDeleteConfirm = false
+                        store.delete(id) { onBack() }
+                    },
+                )
+            }
+            ItemDescriptionDialog(
+                show = preview != null,
+                title = activePreviewTitle,
+                description = activePreview?.text.orEmpty(),
+                onDismiss = { preview = null },
+            )
+        },
+    ) {
         if (profile == null) {
-            item { CharacterPageMessage(if (store.busy) "正在读取角色…" else "无法读取角色，请返回后重试") }
-            return@MiuixScaffoldPage
+            item { CharacterPageMessage(loadStateText) }
+            return@ScaffoldPage
         }
-        val userName = if (store.usePersona) store.persona.name.ifBlank { "用户" } else "用户"
         item(key = "hero") {
             CharacterHero(
                 profile = profile,
@@ -70,7 +150,7 @@ internal fun CharacterDetailScreen(
                 onStart = { store.startConversation(id, onStart) },
                 onReadDescription = {
                     preview = CharacterTextPreview(
-                        "角色设定",
+                        CharacterPreviewTitle.Description,
                         CharacterMacros.expand(profile.card.description, profile.card, userName),
                     )
                 },
@@ -78,20 +158,22 @@ internal fun CharacterDetailScreen(
             )
         }
         item(key = "persona") {
-            EtaPreferenceGroup {
-                EtaSwitchPreference(
-                    title = "使用我的人设",
-                    summary = store.persona.name.ifBlank { "未设置称呼" },
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp),
+            ) {
+                SwitchPreference(
+                    title = usePersonaTitle,
+                    summary = personaNameSummary,
                     checked = store.usePersona,
                     onCheckedChange = { store.usePersona = it },
                 )
-                EtaPreferenceDivider(hasLeading = false)
-                EtaArrowPreference(title = "编辑我的人设", onClick = { onNavigate(AppRoute.CharacterPersona) })
+                ArrowPreference(title = editPersonaTitle, onClick = { onNavigate(AppRoute.CharacterPersona) })
             }
         }
-        item(key = "greetings-title") { EtaPreferenceGroupTitle("开场白") }
         item(key = "greetings") {
-            // 预览与开始对话后看到的文本一致：宏按当前是否使用人设展开。
+            SmallTitle(greetingsSectionTitle)
             val greetings = remember(profile.card, userName) {
                 (listOf(profile.card.firstMessage) + profile.card.alternateGreetings)
                     .map { CharacterMacros.expand(it, profile.card, userName) }
@@ -100,44 +182,48 @@ internal fun CharacterDetailScreen(
                 greetings = greetings,
                 selected = store.greetingIndex,
                 onSelect = { store.greetingIndex = it },
-                onRead = { index -> preview = CharacterTextPreview(greetingTitle(index), greetings[index]) },
+                onRead = { index -> preview = CharacterTextPreview(CharacterPreviewTitle.Greeting(index), greetings[index]) },
             )
         }
-        item(key = "management-title") { EtaPreferenceGroupTitle("管理") }
         item(key = "management") {
-            EtaPreferenceGroup {
-                EtaArrowPreference(title = "编辑角色", enabled = !store.busy, onClick = {
-                    store.discardEditor()
+            SmallTitle(manageSectionTitle)
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp),
+            ) {
+                ArrowPreference(title = editCharacterTitle, enabled = !store.busy, onClick = {
+                    store.prepareEditor(id)
                     onNavigate(AppRoute.CharacterEditor(id))
                 })
-                EtaPreferenceDivider(hasLeading = false)
-                EtaArrowPreference(title = "剧情记忆", summary = "此角色各次对话共享的故事与关系记录", onClick = {
+                ArrowPreference(title = memoryTitle, summary = memorySummary, onClick = {
                     onNavigate(AppRoute.CharacterMemory(id))
                 })
-                EtaPreferenceDivider(hasLeading = false)
-                EtaArrowPreference(title = "复制角色", enabled = !store.busy, onClick = {
+                ArrowPreference(title = duplicateTitle, enabled = !store.busy, onClick = {
                     store.duplicate(id) { onNavigate(AppRoute.CharacterDetail(it)) }
                 })
-                EtaPreferenceDivider(hasLeading = false)
-                EtaArrowPreference(
-                    title = "导出 PNG 角色卡",
+                ArrowPreference(
+                    title = exportPngTitle,
                     enabled = !store.busy,
-                    onClick = { pngExporter.launch(characterExportName(profile.card.name, "png")) },
+                    onClick = { pngExporter.launch(characterExportName(profile.card.name, "png", exportFallbackName)) },
                 )
-                EtaPreferenceDivider(hasLeading = false)
-                EtaArrowPreference(
-                    title = "导出 JSON 角色卡",
+                ArrowPreference(
+                    title = exportJsonTitle,
                     enabled = !store.busy,
-                    onClick = { jsonExporter.launch(characterExportName(profile.card.name, "json")) },
+                    onClick = { jsonExporter.launch(characterExportName(profile.card.name, "json", exportFallbackName)) },
                 )
             }
         }
         if (store.compatibilityWarnings.isNotEmpty()) {
             item(key = "compatibility") {
-                EtaPreferenceGroup {
-                    EtaArrowPreference(
-                        title = "兼容说明",
-                        summary = "${store.compatibilityWarnings.size} 项内容按兼容范围处理",
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    ArrowPreference(
+                        title = compatibilityTitle,
+                        summary = compatibilitySummary,
                         onClick = { showCompatibility = !showCompatibility },
                     )
                     if (showCompatibility) {
@@ -153,53 +239,25 @@ internal fun CharacterDetailScreen(
                 }
             }
         }
-        // 破坏性操作单独成组并放在页面末尾，与日常管理操作拉开距离。
         item(key = "danger") {
-            EtaPreferenceGroup {
-                EtaArrowPreference(
-                    title = "删除角色",
-                    titleColor = BasicComponentColors(
-                        color = MiuixTheme.colorScheme.error,
-                        disabledColor = MiuixTheme.colorScheme.disabledOnSurface,
-                    ),
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp),
+            ) {
+                ArrowPreference(
+                    title = deleteCharacterTitle,
+                    titleColor = BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.error),
                     enabled = !store.busy,
                     onClick = { showDeleteConfirm = true },
                 )
             }
         }
     }
-
-    if (showDeleteConfirm && profile != null) {
-        EtaWindowDialog(
-            show = true,
-            title = "删除角色",
-            summary = "「${profile.card.name}」将从角色库移除，角色图片与剧情记忆一并删除；已有对话保留。此操作无法撤销。",
-            onDismissRequest = { showDeleteConfirm = false },
-        ) {
-            MiuixDialogActions(
-                confirmText = "删除",
-                destructive = true,
-                confirmEnabled = !store.busy,
-                onCancel = { showDeleteConfirm = false },
-                onConfirm = {
-                    showDeleteConfirm = false
-                    store.delete(id) { onBack() }
-                },
-            )
-        }
-    }
-
-    preview?.let { current ->
-        ItemDescriptionDialog(
-            title = current.title,
-            description = current.text,
-            onDismiss = { preview = null },
-        )
-    }
 }
 
-private fun characterExportName(name: String, extension: String): String {
+private fun characterExportName(name: String, extension: String, fallbackBaseName: String): String {
     val basename = name.map { if (it.isISOControl() || it in "\\/:*?\"<>|") '_' else it }
-        .joinToString("").trim().trimEnd('.').take(64).ifBlank { "角色" }
+        .joinToString("").trim().trimEnd('.').take(64).ifBlank { fallbackBaseName }
     return "$basename.$extension"
 }

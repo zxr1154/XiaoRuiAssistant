@@ -17,7 +17,7 @@ import androidx.compose.ui.test.performClick
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.repository.CharacterRepository
-import io.github.mangi.eta.ui.app.CharacterLibraryStore
+import io.github.mangi.eta.ui.state.CharacterLibraryStore
 import io.github.mangi.eta.ui.model.AgentChatUiState
 import io.github.mangi.eta.ui.model.AgentHomeAction
 import io.github.mangi.eta.ui.model.AgentModelPickerUiState

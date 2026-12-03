@@ -1,15 +1,12 @@
 package io.github.mangi.eta.ui.components
 
 import android.os.LocaleList
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -18,11 +15,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.mangi.eta.R
 import io.github.mangi.eta.data.repository.LanguageSettingsRepository
-import top.yukonga.miuix.kmp.basic.DropdownItem
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 
 @Composable
-internal fun LanguagePreference(iconTint: Color = MiuixTheme.colorScheme.onBackground) {
+internal fun LanguagePreference(
+    startAction: (@Composable () -> Unit)? = null,
+) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val repository = remember(context.applicationContext) {
@@ -42,24 +40,33 @@ internal fun LanguagePreference(iconTint: Color = MiuixTheme.colorScheme.onBackg
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val locales = repository.supportedLocales
-    val labels = listOf(stringResource(R.string.settings_language_system)) +
-        locales.map { it.getDisplayName(it) }
+    val locales = remember(repository) {
+        repository.supportedLocales.sortedBy { it.getDisplayName(it).lowercase(it) }
+    }
+    val systemLabel = stringResource(R.string.settings_language_system)
+    val labels = remember(locales, systemLabel) {
+        listOf(systemLabel) + locales.map { locale ->
+            locale.getDisplayName(locale).replaceFirstChar {
+                if (it.isLowerCase()) it.titlecase(locale) else it.toString()
+            }
+        }
+    }
     val selectedIndex = selectedLocale?.let { selected ->
         locales.indexOfFirst { LocaleList.matchesLanguageAndScript(it, selected) } + 1
     } ?: 0
+    val onSelect: (Int) -> Unit = { index ->
+        if (index in labels.indices) {
+            repository.selectLocale(if (index == 0) null else locales[index - 1])
+            selectedLocale = repository.selectedLocale()
+        }
+    }
 
-    EtaDropdownPreference(
+    GlassDropdownPreference(
         title = stringResource(R.string.settings_language),
-        items = labels.map { DropdownItem(text = it) },
-        useWindow = false,
+        items = labels,
         selectedIndex = selectedIndex,
-        startAction = { EtaPreferenceIcon(icon = Icons.Rounded.Language, tint = iconTint) },
-        onSelectedIndexChange = { index ->
-            if (index in labels.indices) {
-                repository.selectLocale(if (index == 0) null else locales[index - 1])
-                selectedLocale = repository.selectedLocale()
-            }
-        },
+        backdrop = currentGlassOverlayBackdrop(),
+        startAction = startAction,
+        onSelectedIndexChange = onSelect,
     )
 }

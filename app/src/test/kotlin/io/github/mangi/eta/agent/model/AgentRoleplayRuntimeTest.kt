@@ -9,6 +9,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.AgentModelExecutionException
+import io.github.mangi.eta.agent.model.provider.AgentModelFailure
+import io.github.mangi.eta.agent.model.provider.AgentProviderClient
+import io.github.mangi.eta.agent.model.provider.ProviderEvent
+import io.github.mangi.eta.agent.model.provider.ProviderRequest
+import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
+import io.github.mangi.eta.agent.model.provider.ProviderResponse
+import io.github.mangi.eta.agent.model.provider.openai.OpenAiChatCompletionsProvider
+import io.github.mangi.eta.agent.model.provider.openai.OpenAiRequestMessages
+import io.github.mangi.eta.agent.model.provider.openai.ResponsesRequestBuilder
 
 class AgentRoleplayRuntimeTest {
     @Test
@@ -39,6 +50,8 @@ class AgentRoleplayRuntimeTest {
             assertTrue(text.contains("工具合同"))
             assertFalse(text.contains("你是 Eta。"))
             assertFalse(text.contains("PROVIDER_IDENTITY"))
+            assertFalse(text.contains("现实工具操作仍由 Eta 完成"))
+            assertTrue(text.contains("执行现实任务时也保持角色的身份和语气"))
             val names = (0 until request.tools.length()).map {
                 request.tools.getJSONObject(it).getJSONObject("function").getString("name")
             }
