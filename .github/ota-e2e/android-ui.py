@@ -210,16 +210,19 @@ def source_toggle(tree):
     label = find_node(tree, ALLOW_SOURCE, {SETTINGS})
     if label is None:
         return None
+    target = find_node(tree, ALLOW_SOURCE, {SETTINGS}, require_click=True)
     switches = [node for node in tree.iter("node") if node.get("package") == SETTINGS
                 and (node.get("class", "").endswith("Switch") or node.get("resource-id", "").endswith("switch_widget"))
                 and visible(node)]
     if label.get("checkable") == "true":
         switch = label
+    elif target is not None and target.get("checkable") == "true":
+        # Android 14 Settings exposes this switch as a checkable View around the label.
+        switch = target
     elif len(switches) == 1:
         switch = switches[0]
     else:
         return None
-    target = find_node(tree, ALLOW_SOURCE, {SETTINGS}, require_click=True)
     return switch, target if target is not None else switch
 
 
