@@ -31,6 +31,7 @@ ALLOW_SOURCE = (
 APP_LABEL = ("XiaoRuiAssistant", "XiaoRui Assistant", "小瑞助手", "小瑞的助手")
 INSTALL = ("Install", "Update", "Install update", "安装", "更新", "安裝", "升级", "升級")
 CANCEL = ("Cancel", "取消")
+WAIT_FOR_APP = ("Wait", "等待")
 
 
 def adb_call(*args, timeout=35, check=True):
@@ -116,6 +117,24 @@ def find_node(tree, labels, packages=None, *, require_click=False):
     return None
 
 
+def wait_for_unresponsive_app(device, tree):
+    notices = (label for node in tree.iter("node")
+               if node.get("package") == "android" for label in node_labels(node))
+    if not any(
+        any(normalize(app) in notice for app in APP_LABEL) and
+        any(marker in notice for marker in ("isn't responding", "is not responding", "未响应", "沒有回應"))
+        for notice in notices
+    ):
+        return False
+    wait = find_node(tree, WAIT_FOR_APP, {"android"}, require_click=True)
+    if wait is None:
+        return False
+    print("Android reported that XiaoRuiAssistant was not responding; waiting for it to recover", flush=True)
+    device.tap(wait)
+    time.sleep(3)
+    return True
+
+
 def wait_for(device, description, predicate, timeout=45):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -124,6 +143,8 @@ def wait_for(device, description, predicate, timeout=45):
         except subprocess.TimeoutExpired:
             continue
         if tree is not None:
+            if wait_for_unresponsive_app(device, tree):
+                continue
             found = predicate(tree)
             if found is not None:
                 return found, xml
@@ -158,22 +179,30 @@ def open_settings(device):
             return None
         return find_node(tree, DRAWER_LABELS, {PACKAGE}, require_click=True)
 
-    try:
-        drawer, _ = wait_for(device, "XiaoRuiAssistant conversation history", home, 35)
-    except RuntimeError:
-        focus = device.shell("dumpsys", "window")
-        focused = [line for line in focus.splitlines() if "mCurrentFocus=" in line]
-        if not any(MAIN_ACTIVITY in line for line in focused):
-            raise
-        # AgentAppShell.HomeTopBar puts the drawer at the left of its 60 dp row.
-        density = int(re.findall(r"(?:Physical|Override) density: (\d+)", device.shell("wm", "density"))[-1])
-        device.shell("input", "tap", str(round(40 * density / 160)), str(round(54 * density / 160)))
-    else:
-        device.tap(drawer)
-    settings, _ = wait_for(
-        device, "Settings in the conversation drawer",
-        lambda tree: find_node(tree, SETTINGS_LABELS, {PACKAGE}, require_click=True),
-    )
+    def drawer_settings(tree):
+        return find_node(tree, SETTINGS_LABELS, {PACKAGE}, require_click=True)
+
+    def drawer_or_settings(tree):
+        settings = drawer_settings(tree)
+        if settings is not None:
+            return "settings", settings
+        drawer = home(tree)
+        return ("drawer", drawer) if drawer is not None else None
+
+    for attempt in range(3):
+        (screen, target), _ = wait_for(device, "XiaoRuiAssistant home or conversation drawer", drawer_or_settings, 75)
+        if screen == "settings":
+            settings = target
+            break
+        # Wait for the initial Android composition and transitions to settle before tapping.
+        time.sleep(2)
+        device.tap(target)
+        try:
+            settings, _ = wait_for(device, "Settings in the conversation drawer", drawer_settings, 30)
+            break
+        except RuntimeError:
+            if attempt == 2:
+                raise
     device.tap(settings)
     wait_for(device, "XiaoRuiAssistant settings page", lambda tree: find_node(tree, SETTINGS_TITLES, {PACKAGE}))
 
@@ -306,6 +335,10 @@ def main():
         device.adb("install", "-r", str(current.resolve(strict=True)), timeout=180)
         verify_old_version(device, evidence / "version-before.txt")
         stage(f"Installed fixture 4.0.1 with versionCode {VERSION_CODE} on {device.serial}")
+        # Limit first-open UI latency on the disposable guest without changing the APK.
+        compiled = device.shell("cmd", "package", "compile", "-m", "speed", "-f", PACKAGE,
+                                timeout=150, check=False)
+        (evidence / "device-compile.txt").write_text(compiled, encoding="utf-8")
         device.shell("input", "keyevent", "KEYCODE_WAKEUP", check=False)
         device.shell("wm", "dismiss-keyguard", check=False)
         launch = device.shell("am", "start", "-W", "-n", MAIN_ACTIVITY)
@@ -348,6 +381,7 @@ def main():
                 ("window.txt", ("shell", "dumpsys", "window")),
                 ("activity.txt", ("shell", "dumpsys", "activity", "activities")),
                 ("logcat.txt", ("logcat", "-d", "-t", "1200", "-v", "threadtime")),
+                ("anr-events.txt", ("logcat", "-b", "events", "-d", "-s", "am_anr")),
             ):
                 try:
                     (evidence / name).write_bytes(device.adb(*args, check=False))
