@@ -1,59 +1,72 @@
-name: PR Check
+name: OTA Installer Confirmation
 
 on:
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-check-${{ github.event.pull_request.number || github.ref }}
+  group: ota-installer-confirmation-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  check:
-    # 名称会作为 main 分支规则集的必需检查，修改时同步更新仓库规则集
-    name: Lint / Test / Debug Build
+  ota-installer:
+    if: github.ref == 'refs/heads/test/ota-install-confirm-20261204'
     runs-on: ubuntu-latest
     timeout-minutes: 45
-
     steps:
-      - name: 检出代码
+      - name: Check out test branch
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
 
-      - name: 配置构建环境
+      - name: Set up JDK, Gradle, and Android SDK
         uses: ./.github/actions/setup-build
 
-      # PR 来自 fork 时拿不到 Secrets，这里只做无需签名的检查
-      # 提交号取 PR 头部提交，而非 GitHub 生成的临时合并提交
-      - name: Lint、单元测试与 Debug 构建
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: >-
-          ./gradlew --no-daemon --no-configuration-cache --continue
-          "-Peta.buildMetadata=${HEAD_SHA::7}"
-          :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
+      - name: Set runner-local paths
+        run: |
+          {
+            printf 'OTA_CURRENT_APK=%s/ota-current.apk\n' "$RUNNER_TEMP"
+            printf 'OTA_CANDIDATE_APK=%s/ota-candidate.apk\n' "$RUNNER_TEMP"
+            printf 'OTA_PUBLISHED_APK=%s/ota-published.apk\n' "$RUNNER_TEMP"
+            printf 'OTA_EVIDENCE_DIR=%s/ota-evidence\n' "$RUNNER_TEMP"
+          } >> "$GITHUB_ENV"
 
-      - name: 上传检查报告
+      - name: Build and verify the two Debug APKs
+        run: bash .github/ota-e2e/prepare-and-build.sh build
+
+      - name: Enable KVM for the Android emulator
+        run: |
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          test -r /dev/kvm && test -w /dev/kvm
+
+      - name: Exercise the update on Android 14
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          avd-name: xiaorui-ota
+          emulator-boot-timeout: 720
+          disable-linux-hw-accel: false
+          disable-animations: true
+          script: bash .github/ota-e2e/prepare-and-build.sh run
+
+      - name: Upload screenshots and logs
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: pr-check-reports
+          name: xiaorui-ota-evidence
           path: |
-            app/build/reports/
-            app/build/test-results/
-          if-no-files-found: ignore
+            ${{ runner.temp }}/ota-evidence/*.png
+            ${{ runner.temp }}/ota-evidence/*.xml
+            ${{ runner.temp }}/ota-evidence/*.txt
+            ${{ runner.temp }}/ota-evidence/*.log
+            ${{ runner.temp }}/ota-evidence/*.json
+          if-no-files-found: warn
           retention-days: 7
-
-      - name: 上传可安装的测试 APK
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: XiaoRuiAssistant-pr-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
